@@ -36,20 +36,6 @@ void SkellLookAndFeel::setSkin(skellcore::ui::StudioSkin chosen) {
     setColour(juce::TextButton::textColourOnId, fore);
 }
 void SkellLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& b, const juce::Colour&, bool hover, bool down) {
-    if (b.getName()=="PRESET_UNDO" || b.getName()=="PRESET_REDO") {
-        // Reference-style quiet graphite history buttons, not raised green hardware.
-        auto r=b.getLocalBounds().toFloat().reduced(1.5f,2.f);
-        const auto top=juce::Colour(down?0xff161919:hover&&b.isEnabled()?0xff303435:0xff242626);
-        const auto bottom=juce::Colour(down?0xff202323:0xff191b1b);
-        g.setGradientFill(juce::ColourGradient(top,r.getCentreX(),r.getY(),
-                                               bottom,r.getCentreX(),r.getBottom(),false));
-        g.fillRoundedRectangle(r,3.5f);
-        if (b.hasKeyboardFocus(false)) {
-            g.setColour(skell::theme::colour(skell::theme::neon).withAlpha(.55f));
-            g.drawRoundedRectangle(r.reduced(.5f),3.f,.8f);
-        }
-        return;
-    }
     const auto r = b.getLocalBounds().toFloat().reduced(1.6f, 2.f);
     const bool on = b.getToggleState();
     if (on && !skell::theme::matteBlack()) {
@@ -78,7 +64,7 @@ void SkellLookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& b, bo
         arrow.startNewSubPath(cx-1.8f,cy-8.f);
         arrow.lineTo(cx-6.2f,cy-3.6f);
         arrow.lineTo(cx-1.8f,cy+.8f);
-        g.setColour(juce::Colour(b.isEnabled() ? (b.isMouseOver()?0xffc1c5c5:0xff939999) : 0xff4b5151));
+        g.setColour(skell::theme::colour(skell::theme::bone).withAlpha(b.isEnabled()?1.f:.33f));
         g.strokePath(arrow,juce::PathStrokeType(1.65f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
         return;
     }

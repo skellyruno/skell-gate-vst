@@ -230,7 +230,7 @@ public:
             sliders.push_back(std::move(slider));
         }
         addCombo("triggerSource", {"Auto", "MIDI", "Sidechain", "Manual"});
-        addCombo("latencyMode", {"Live (zero delay)", "Aligned (host delay)"});
+        addCombo("latencyMode", {"Live (0 delay)", "Aligned (PDC)"});
         addCombo("gateCurve", {"Linear", "Exponential", "S-Curve"});
         // Advanced rhythm/style controls remain automatable and are now
         // housed here, never deleted or silently disconnected.
@@ -305,7 +305,7 @@ public:
         skell::theme::roundTile(g, getLocalBounds().toFloat().reduced(1.f), 13);
         g.setColour(skell::theme::colour(skell::theme::neon));
         g.setFont(skell::theme::display(19));
-        g.drawText("SETTINGS", 18, 12, 254, 25, juce::Justification::centredLeft);
+        g.drawText("SETTINGS", 16, 12, getWidth()-150, 25, juce::Justification::centredLeft);
         g.setColour(skell::theme::colour(skell::theme::gray));
         g.setFont(skell::theme::regular(12));
         if (!advanced.getToggleState()) {
@@ -316,8 +316,8 @@ public:
             g.drawText("HIGH CUT (Hz)",18,222,128,24,juce::Justification::centredLeft);
             g.drawText("WINDOW SIZE",18,284,128,24,juce::Justification::centredLeft);
             g.setColour(skell::theme::colour(skell::theme::bone));
-            g.drawFittedText("Only frequencies between the cuts receive the effect. Outside frequencies stay dry.",18,260,365,22,juce::Justification::centredLeft,2,.85f);
-            g.drawFittedText("Choose Advanced for timing, trigger and detailed controls.",18,340,365,45,juce::Justification::centredLeft,2,.85f);
+            g.drawFittedText("Only frequencies between the cuts receive the effect.",16,251,getWidth()-32,28,juce::Justification::centredLeft,2,.85f);
+            g.drawFittedText("Advanced: timing, trigger and detailed controls.",16,335,getWidth()-32,40,juce::Justification::centredLeft,2,.85f);
             return;
         }
         g.drawText("EFFECT CONTROLS",18,37,250,15,juce::Justification::centredLeft);
@@ -329,32 +329,33 @@ public:
         for (size_t i = 0; i < 5; ++i)
             g.drawText(comboLabels[i], 18, 282 + static_cast<int>(i) * 30, 129, 24,
                        juce::Justification::centredLeft);
-        g.drawText("WINDOW SIZE", 18, 548, 130, 20, juce::Justification::centredLeft);
+        g.drawText("WINDOW SIZE", 18, 543, 130, 19, juce::Justification::centredLeft);
     }
     void resized() override {
-        close.setBounds(getWidth() - 44, 10, 28, 28);
-        advanced.setBounds(248,10,96,28);
+        close.setBounds(getWidth() - 40, 10, 26, 28);
+        advanced.setBounds(close.getX()-94,10,86,28);
         if (!advanced.getToggleState()) {
             if (combos.size()>=5) {
-                combos[3]->setBounds(145,82,getWidth()-161,26);
-                combos[4]->setBounds(145,120,getWidth()-161,26);
+                combos[3]->setBounds(132,82,getWidth()-148,26);
+                combos[4]->setBounds(132,120,getWidth()-148,26);
             }
             for (size_t i=0;i<filters.size();++i)
-                filters[i]->setBounds(145,184+static_cast<int>(i)*38,getWidth()-161,25);
-            size.setBounds(145,284,135,26);
+                filters[i]->setBounds(132,184+static_cast<int>(i)*38,getWidth()-148,25);
+            size.setBounds(132,284,getWidth()-148,26);
             return;
         }
         for (size_t i = 0; i < sliders.size(); ++i)
-            sliders[i]->setBounds(140, 53 + static_cast<int>(i) * 30, getWidth() - 154, 22);
+            sliders[i]->setBounds(132, 53 + static_cast<int>(i) * 30, getWidth() - 148, 22);
         for (size_t i = 0; i < combos.size(); ++i)
-            combos[i]->setBounds(145, 282 + static_cast<int>(i) * 30, getWidth() - 161, 25);
+            combos[i]->setBounds(132, 282 + static_cast<int>(i) * 30, getWidth() - 148, 25);
+        const int half=(getWidth()-38)/2;
         for (size_t i = 0; i < toggles.size(); ++i)
-            toggles[i]->setBounds(15 + static_cast<int>(i) * 183, 439, 176, 29);
-        manualCopy.setBounds(15, 478, 173, 29);
-        jitter.setBounds(194, 478, 175, 29);
-        trigger.setBounds(15, 512, 355, 29);
-        size.setBounds(145, 547, 135, 26);
-        randomSeed.setBounds(286, 547, 94, 26);
+            toggles[i]->setBounds(15 + static_cast<int>(i)*(half+8), 439, half, 29);
+        manualCopy.setBounds(15, 478, half, 29);
+        jitter.setBounds(23+half, 478, half, 29);
+        trigger.setBounds(15, 512, getWidth()-30, 29);
+        size.setBounds(16, 563, getWidth()-124, 26);
+        randomSeed.setBounds(getWidth()-100, 563, 84, 26);
     }
 private:
     void addCombo(const char* name, juce::StringArray choices) {
@@ -458,7 +459,7 @@ SkellGlitchAudioProcessorEditor::SkellGlitchAudioProcessorEditor(SkellGlitchAudi
     powerAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(p.apvts, "power", top.power);
     settings = std::make_unique<SettingsPanel>(p, [this](int size) { applyWindowSize(size); });
     canvas.addAndMakeVisible(*settings);
-    settings->setBounds(530, 73, 402, 386);
+    settings->setBounds(600, 73, 332, 386);
     settings->setVisible(false);
     top.settings.onClick = [this] { settings->setVisible(!settings->isVisible()); settings->toFront(false); };
     // Same skull-click appearance workflow as SkellKey and the SkellCore quickstart.

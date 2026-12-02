@@ -61,7 +61,7 @@ PresetBar::PresetBar(SkellGlitchAudioProcessor& p) : processor(p) {
 }
 
 void PresetBar::resized() {
-    constexpr int gap=4, arrowWidth=29, historyWidth=26;
+    constexpr int gap=4, arrowWidth=29, historyWidth=arrowWidth;
     const int nameWidth=std::max(58,getWidth()-2*arrowWidth-2*historyWidth-4*gap);
     int x=0;
     previous.setBounds(x,2,arrowWidth,getHeight()-4); x+=arrowWidth+gap;

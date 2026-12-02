@@ -410,7 +410,7 @@ int main() {
         std::cerr << "UI_SETTINGS: quick settings and band filters missing\n";
         return 83;
     }
-    if (advancedButton->getParentComponent()->getHeight()!=386) return 89;
+    if (advancedButton->getParentComponent()->getHeight()!=386 || advancedButton->getParentComponent()->getWidth()!=332) return 89;
     bandLow->setValue(120,juce::sendNotificationSync);
     if (std::abs(engine->apvts.getRawParameterValue("bandLow")->load()-120.f)>1.f) return 84;
     bandLow->setValue(20,juce::sendNotificationSync);
@@ -420,7 +420,26 @@ int main() {
         std::cerr << "UI_SETTINGS: advanced page did not replace quick controls\n";
         return 88;
     }
-    if (advancedButton->getParentComponent()->getHeight()!=602 || advancedButton->getButtonText()!="QUICK") return 90;
+    if (advancedButton->getParentComponent()->getHeight()!=602 || advancedButton->getParentComponent()->getWidth()!=332 || advancedButton->getButtonText()!="QUICK") return 90;
+    auto* settingsPanel=advancedButton->getParentComponent();
+    for (int page=0;page<2;++page) {
+        for (int i=0;i<settingsPanel->getNumChildComponents();++i) {
+            auto* child=settingsPanel->getChildComponent(i);
+            if (!child->isVisible()) continue;
+            if (child->getBounds().isEmpty() || !settingsPanel->getLocalBounds().contains(child->getBounds())) {
+                std::cerr << "UI_SETTINGS: narrow panel clips " << child->getName() << "\n";
+                return 95;
+            }
+            for (int j=i+1;j<settingsPanel->getNumChildComponents();++j) {
+                auto* other=settingsPanel->getChildComponent(j);
+                if (other->isVisible() && child->getBounds().intersects(other->getBounds())) {
+                    std::cerr << "UI_SETTINGS: narrow panel overlaps controls\n";
+                    return 96;
+                }
+            }
+        }
+        advancedButton->setToggleState(page!=0,juce::sendNotificationSync);
+    }
     const auto advancedScene=editor->createComponentSnapshot(editor->getLocalBounds(),true);
     {
         juce::FileOutputStream out(directory.getChildFile("Skell-Glitch-Advanced-960x720.png"));
@@ -544,7 +563,7 @@ int main() {
         return 26;
     }
     if (undoButton->getButtonText().isNotEmpty() || redoButton->getButtonText().isNotEmpty() ||
-        undoButton->getWidth()!=26 || redoButton->getWidth()!=26) return 91;
+        undoButton->getWidth()!=previousPreset->getWidth() || redoButton->getWidth()!=nextPreset->getWidth()) return 91;
     previousPreset->onClick();
     if (engine->currentPresetName()=="Default") {
         std::cerr << "UI_PRESET: previous preset did not navigate\n";
