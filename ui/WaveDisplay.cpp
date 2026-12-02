@@ -9,7 +9,7 @@ WaveDisplay::WaveDisplay(SkellGlitchAudioProcessor& p) : processor(p) {
     setTooltip("Waveform: drag to paint steps; Alt+click cycles the step state; scroll to zoom");
 }
 void WaveDisplay::timerCallback() {
-    if (!isShowing()) return;
+    if (!isShowing() || processor.apvts.getRawParameterValue("power")->load()<.5f) return;
     const auto flip = processor.flipCounter.load(std::memory_order_relaxed);
     const int reverse = processor.displayReverse.load(std::memory_order_relaxed);
     const int step = processor.displayStep.load(std::memory_order_relaxed);
@@ -63,6 +63,15 @@ void WaveDisplay::paint(juce::Graphics& g) {
         g.fillRoundedRectangle(inside,14.f);
         g.setColour(colour(border).withAlpha(.6f));
         g.drawRoundedRectangle(inside.reduced(.5f),14.f,1.f);
+    }
+    if (processor.apvts.getRawParameterValue("power")->load()<.5f) {
+        // Powered-down glass: no stale waveform, fake playhead or animation.
+        g.setColour(colour(background).darker(.4f));
+        g.fillRoundedRectangle(inside.reduced(2.f),12.f);
+        g.setFont(regular(15.f));
+        g.setColour(colour(gray));
+        g.drawText("BYPASSED",getLocalBounds(),juce::Justification::centred);
+        return;
     }
     for (int beat=1; beat<8; ++beat) {
         const float x=float(skell::theme::waveInset)+(getWidth()-2.f*skell::theme::waveInset)*beat/8.f;

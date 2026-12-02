@@ -410,6 +410,7 @@ int main() {
         std::cerr << "UI_SETTINGS: quick settings and band filters missing\n";
         return 83;
     }
+    if (advancedButton->getParentComponent()->getHeight()!=386) return 89;
     bandLow->setValue(120,juce::sendNotificationSync);
     if (std::abs(engine->apvts.getRawParameterValue("bandLow")->load()-120.f)>1.f) return 84;
     bandLow->setValue(20,juce::sendNotificationSync);
@@ -419,6 +420,7 @@ int main() {
         std::cerr << "UI_SETTINGS: advanced page did not replace quick controls\n";
         return 88;
     }
+    if (advancedButton->getParentComponent()->getHeight()!=602 || advancedButton->getButtonText()!="QUICK") return 90;
     const auto advancedScene=editor->createComponentSnapshot(editor->getLocalBounds(),true);
     {
         juce::FileOutputStream out(directory.getChildFile("Skell-Glitch-Advanced-960x720.png"));
@@ -541,6 +543,8 @@ int main() {
         std::cerr << "UI_LAYOUT: compact preset selector, Undo/Redo or arrows missing\n";
         return 26;
     }
+    if (undoButton->getButtonText().isNotEmpty() || redoButton->getButtonText().isNotEmpty() ||
+        undoButton->getWidth()!=26 || redoButton->getWidth()!=26) return 91;
     previousPreset->onClick();
     if (engine->currentPresetName()=="Default") {
         std::cerr << "UI_PRESET: previous preset did not navigate\n";
@@ -726,6 +730,26 @@ int main() {
     std::cout << "UI_CONTROL: moving fade arcs in="<<movingFadeArcPixels
               << " out="<<outArcChanges<<" pixels\n";
     std::cout << "UI_CONTROL: knob automation and live rotary rendering passed\n";
+    // Establish a clean transaction before driving the real attached dial.
+    (void)engine->apvts.copyState();
+    engine->undo.clearUndoHistory();
+    engine->undo.beginNewTransaction("Test fade history");
+    fadeInKnob->setValue(137.0,juce::sendNotificationSync);
+    (void)engine->apvts.copyState();
+    if (!engine->undo.canUndo()) return 92;
+    undoButton->onClick();
+    if (std::abs(engine->apvts.getRawParameterValue("fadeIn")->load())>.01f ||
+        !engine->undo.canRedo()) {
+        std::cerr << "UI_HISTORY: Undo failed to restore attached parameter\n";
+        return 93;
+    }
+    redoButton->onClick();
+    if (std::abs(engine->apvts.getRawParameterValue("fadeIn")->load()-137.f)>.01f) {
+        std::cerr << "UI_HISTORY: Redo failed to restore attached parameter\n";
+        return 94;
+    }
+    fadeInKnob->setValue(0.0,juce::sendNotificationSync);
+    std::cout << "UI_HISTORY: attached fade Undo/Redo roundtrip passed\n";
     if (!modeButton || !knobMix || !knobSmooth ||
         modeButton->getParentComponent()->getBounds().intersects(knobMix->getBounds()) ||
         modeButton->getParentComponent()->getBounds().intersects(knobSmooth->getBounds())) {

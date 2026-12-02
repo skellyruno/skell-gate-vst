@@ -290,6 +290,8 @@ public:
     }
     void updatePage() {
         const bool detail=advanced.getToggleState();
+        advanced.setButtonText(detail?"QUICK":"ADVANCED");
+        if (getWidth()>0) setSize(getWidth(),detail?602:386);
         for (auto& s : sliders) s->setVisible(detail);
         for (size_t i=0;i<combos.size();++i) combos[i]->setVisible(detail || i>=3);
         for (auto& t : toggles) t->setVisible(detail);
@@ -456,7 +458,7 @@ SkellGlitchAudioProcessorEditor::SkellGlitchAudioProcessorEditor(SkellGlitchAudi
     powerAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(p.apvts, "power", top.power);
     settings = std::make_unique<SettingsPanel>(p, [this](int size) { applyWindowSize(size); });
     canvas.addAndMakeVisible(*settings);
-    settings->setBounds(530, 73, 402, 602);
+    settings->setBounds(530, 73, 402, 386);
     settings->setVisible(false);
     top.settings.onClick = [this] { settings->setVisible(!settings->isVisible()); settings->toFront(false); };
     // Same skull-click appearance workflow as SkellKey and the SkellCore quickstart.
@@ -519,17 +521,16 @@ void SkellGlitchAudioProcessorEditor::paint(juce::Graphics& g) {
     g.fillAll(skell::theme::colour(skell::theme::background));
 }
 void SkellGlitchAudioProcessorEditor::timerCallback() {
-    // Rare, bounded UI-only interference. No host parameter or audio engine
-    // changes; the full backplate stays cached instead of repainting at 30 Hz.
-    visualPulse.tick();
+    // Bypass extinguishes the signal display and decorative motion.
+    const bool powerOn = processor.apvts.getRawParameterValue("power")->load() >= .5f;
+    if (powerOn) visualPulse.tick();
     top.setTitleGlitchEnabled(processor.titleJitter.load(std::memory_order_relaxed));
-    const int pulse = visualPulse.intensity();
+    const int pulse = powerOn?visualPulse.intensity():0;
     if (pulse > 0 || lastPulseIntensity > 0) {
         top.setGlitchBurst(pulse, visualPulse.visualSeed());
         gate.setGlitchBurst(pulse, visualPulse.visualSeed());
     }
     lastPulseIntensity = pulse;
-    const bool powerOn = processor.apvts.getRawParameterValue("power")->load() >= .5f;
     const int activeMode = static_cast<int>(processor.apvts.getRawParameterValue("mode")->load());
     if (powerOn != lastPower || activeMode != lastMode) {
         lastPower = powerOn;
@@ -539,6 +540,7 @@ void SkellGlitchAudioProcessorEditor::timerCallback() {
         for (juce::Component* c : std::array<juce::Component*,10>{&loops,&waveform,&gate,&modes,&fadeIn,&fadeOut,&smooth,&mix,&previousPattern,&nextPattern})
             c->setAlpha(powerOn?1.f:.38f);
         for (auto& value : knobValues) value.setAlpha(powerOn?1.f:.50f);
+        waveform.repaint();
         const juce::String modeText = activeMode==0?"REVERSE":activeMode==1?"GATE":"REVERSE + GATE";
         startStatus.setText(powerOn ? "ACTIVE  /  "+modeText+"  /  PLAY AUDIO"
                                     : "BYPASSED  /  PRESS POWER TO START",
@@ -559,7 +561,8 @@ void SkellGlitchAudioProcessorEditor::timerCallback() {
         top.repaint();
     }
     const auto current = processor.flipCounter.load(std::memory_order_relaxed);
-    if (current != lastFlip) {
+    if (!powerOn) { lastFlip=current; top.setJitterOffset(0); }
+    else if (current != lastFlip) {
         lastFlip = current;
         top.setJitterOffset(processor.titleJitter.load() ? (current & 1U ? 2 : -2) : 0);
     } else top.setJitterOffset(0);

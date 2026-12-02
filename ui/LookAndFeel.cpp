@@ -22,9 +22,9 @@ void SkellLookAndFeel::setSkin(skellcore::ui::StudioSkin chosen) {
     setColour(juce::ComboBox::arrowColourId, accent);
     setColour(juce::PopupMenu::backgroundColourId, bg);
     setColour(juce::PopupMenu::textColourId, fore);
-    setColour(juce::PopupMenu::highlightedBackgroundColourId, accent);
-    // All four selected skin accents need dark text for legibility.
-    setColour(juce::PopupMenu::highlightedTextColourId, juce::Colour(0xff131811));
+    // A restrained dark hover row is easier to scan than a full neon slab.
+    setColour(juce::PopupMenu::highlightedBackgroundColourId, bg.interpolatedWith(accent,.19f));
+    setColour(juce::PopupMenu::highlightedTextColourId, fore);
     setColour(juce::Slider::thumbColourId, accent);
     setColour(juce::Slider::rotarySliderFillColourId, accent);
     setColour(juce::Slider::textBoxTextColourId, fore);
@@ -36,6 +36,20 @@ void SkellLookAndFeel::setSkin(skellcore::ui::StudioSkin chosen) {
     setColour(juce::TextButton::textColourOnId, fore);
 }
 void SkellLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& b, const juce::Colour&, bool hover, bool down) {
+    if (b.getName()=="PRESET_UNDO" || b.getName()=="PRESET_REDO") {
+        // Reference-style quiet graphite history buttons, not raised green hardware.
+        auto r=b.getLocalBounds().toFloat().reduced(1.5f,2.f);
+        const auto top=juce::Colour(down?0xff161919:hover&&b.isEnabled()?0xff303435:0xff242626);
+        const auto bottom=juce::Colour(down?0xff202323:0xff191b1b);
+        g.setGradientFill(juce::ColourGradient(top,r.getCentreX(),r.getY(),
+                                               bottom,r.getCentreX(),r.getBottom(),false));
+        g.fillRoundedRectangle(r,3.5f);
+        if (b.hasKeyboardFocus(false)) {
+            g.setColour(skell::theme::colour(skell::theme::neon).withAlpha(.55f));
+            g.drawRoundedRectangle(r.reduced(.5f),3.f,.8f);
+        }
+        return;
+    }
     const auto r = b.getLocalBounds().toFloat().reduced(1.6f, 2.f);
     const bool on = b.getToggleState();
     if (on && !skell::theme::matteBlack()) {
@@ -55,15 +69,17 @@ void SkellLookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& b, bo
         const float cx=b.getWidth()*.5f, cy=b.getHeight()*.5f;
         g.addTransform(juce::AffineTransform::scale(undo?1.f:-1.f,1.f,cx,cy));
         juce::Path arrow;
-        arrow.startNewSubPath(cx-7.f,cy-1.f);
-        arrow.cubicTo(cx-1.f,cy-9.f,cx+10.f,cy-6.f,cx+8.f,cy+3.f);
-        arrow.lineTo(cx+6.f,cy+6.f);
-        arrow.startNewSubPath(cx-7.f,cy-1.f);
-        arrow.lineTo(cx-7.f,cy-7.f);
-        arrow.startNewSubPath(cx-7.f,cy-1.f);
-        arrow.lineTo(cx-1.f,cy-1.f);
-        g.setColour(skell::theme::colour(skell::theme::bone).withAlpha(b.isEnabled()?1.f:.30f));
-        g.strokePath(arrow,juce::PathStrokeType(1.7f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+        // Match the supplied 24 px reference: horizontal stem, open
+        // chevron arrowhead, rounded return curve. Mirror exactly for redo.
+        arrow.startNewSubPath(cx-5.8f,cy-3.6f);
+        arrow.lineTo(cx+1.7f,cy-3.6f);
+        arrow.cubicTo(cx+9.5f,cy-3.6f,cx+9.5f,cy+6.5f,cx+1.7f,cy+6.5f);
+        arrow.lineTo(cx-1.4f,cy+6.5f);
+        arrow.startNewSubPath(cx-1.8f,cy-8.f);
+        arrow.lineTo(cx-6.2f,cy-3.6f);
+        arrow.lineTo(cx-1.8f,cy+.8f);
+        g.setColour(juce::Colour(b.isEnabled() ? (b.isMouseOver()?0xffc1c5c5:0xff939999) : 0xff4b5151));
+        g.strokePath(arrow,juce::PathStrokeType(1.65f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
         return;
     }
     g.setColour(b.getToggleState() && !skell::theme::matteBlack()
@@ -316,3 +332,4 @@ void SkellLookAndFeel::drawPopupMenuBackground(juce::Graphics& g, int w, int h) 
     g.drawRect(0,0,w,h);
 }
 juce::Font SkellLookAndFeel::getComboBoxFont(juce::ComboBox&) { return skell::theme::regular(13.f); }
+juce::Font SkellLookAndFeel::getPopupMenuFont() { return skell::theme::regular(14.f); }

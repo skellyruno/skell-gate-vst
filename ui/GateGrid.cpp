@@ -208,8 +208,9 @@ void GateGrid::showSequencerMenu() {
                                   "Shift right", "Invert steps", "Clear steps"};
     for (int i = 0; i < 13; ++i)
         patternsRouted.addItem(201 + i, patternNames[i]);
-    routed.addSubMenu("Patterns", patternsRouted);
+    routed.addSubMenu("Load pattern", patternsRouted);
     routed.addSeparator();
+    routed.addSectionHeader("EDIT PATTERN");
     for (int i=0; i<edits.size(); ++i) routed.addItem(101+i,edits[i]);
     routed.setLookAndFeel(&getLookAndFeel());
     routed.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withMinimumWidth(200).withStandardItemHeight(28),

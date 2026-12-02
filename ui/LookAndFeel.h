@@ -11,6 +11,7 @@ public:
     void drawComboBox(juce::Graphics&, int, int, bool, int, int, int, int, juce::ComboBox&) override;
     void drawPopupMenuBackground(juce::Graphics&, int, int) override;
     juce::Font getComboBoxFont(juce::ComboBox&) override;
+    juce::Font getPopupMenuFont() override;
 private:
     // Actual SkellCore palette/appearance component, not a copied skin table.
     skellcore::ui::StudioLookAndFeel sharedSkin;

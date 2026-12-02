@@ -30,17 +30,29 @@ PresetBar::PresetBar(SkellGlitchAudioProcessor& p) : processor(p) {
 
     previous.setTooltip("Previous factory preset");
     next.setTooltip("Next factory preset");
-    presetSelector.setTooltip("Factory presets by category, and Save/Open");
+    presetSelector.setTooltip("Factory and saved user presets, Save as and Open");
     undo.setTooltip("Undo the last automatable parameter change");
     undo.setButtonText({});
     redo.setButtonText({});
+    undo.setTitle("Undo");
+    redo.setTitle("Redo");
     redo.setTooltip("Redo the previous change");
 
     previous.onClick = [this] { stepPreset(-1); };
     next.onClick = [this] { stepPreset(1); };
     presetSelector.onClick = [this] { showPresetMenu(); };
-    undo.onClick = [this] { if (processor.undo.canUndo()) processor.undo.undo(); };
-    redo.onClick = [this] { if (processor.undo.canRedo()) processor.undo.redo(); };
+    undo.onClick = [this] {
+        // APVTS flushes pending parameter changes to its ValueTree on the
+        // message thread. Commit them before traversing history.
+        (void)processor.apvts.copyState();
+        if (processor.undo.canUndo()) processor.undo.undo();
+        timerCallback();
+    };
+    redo.onClick = [this] {
+        (void)processor.apvts.copyState();
+        if (processor.undo.canRedo()) processor.undo.redo();
+        timerCallback();
+    };
     for (auto* button : {&previous,&presetSelector,&next,&undo,&redo})
         addAndMakeVisible(*button);
 
@@ -49,7 +61,7 @@ PresetBar::PresetBar(SkellGlitchAudioProcessor& p) : processor(p) {
 }
 
 void PresetBar::resized() {
-    constexpr int gap=4, arrowWidth=29, historyWidth=30;
+    constexpr int gap=4, arrowWidth=29, historyWidth=26;
     const int nameWidth=std::max(58,getWidth()-2*arrowWidth-2*historyWidth-4*gap);
     int x=0;
     previous.setBounds(x,2,arrowWidth,getHeight()-4); x+=arrowWidth+gap;
@@ -103,8 +115,8 @@ juce::PopupMenu PresetBar::buildPresetMenu() const {
     menu.addSubMenu("Reverse + Gate",subMenu(19,28));
     menu.addSeparator();
     menu.addSectionHeader("PRESET FILES");
-    menu.addItem(saveId,"Save preset...");
-    menu.addItem(openId,"Open preset...");
+    menu.addItem(saveId,"Save as...");
+    menu.addItem(openId,"Open from file...");
     juce::PopupMenu snapshots;
     snapshots.addItem(captureAId,"Capture A");
     snapshots.addItem(recallAId,"Recall A");
@@ -117,6 +129,25 @@ juce::PopupMenu PresetBar::buildPresetMenu() const {
 void PresetBar::showPresetMenu() {
     auto menu=buildPresetMenu();
     juce::Component::SafePointer<PresetBar> safe(this);
+    // Keep the normal file chooser and expose saved user presets directly.
+    // Capture exact file paths, not mutable indexes into a directory.
+    auto files=SkellGlitchAudioProcessor::userPresetFolder().findChildFiles(
+        juce::File::findFiles,false,"*.xml");
+    juce::StringArray names;
+    for (const auto& file:files) names.add(file.getFullPathName());
+    names.sort(true);
+    juce::PopupMenu userMenu;
+    if (names.isEmpty()) userMenu.addItem(9999,"No saved presets",false);
+    for (const auto& name:names) {
+        const juce::File file(name);
+        juce::PopupMenu::Item item(file.getFileNameWithoutExtension());
+        item.action=[safe,file] {
+            if (safe!=nullptr && safe->processor.loadUserPreset(file)) safe->timerCallback();
+        };
+        userMenu.addItem(std::move(item));
+    }
+    menu.addSeparator();
+    menu.addSubMenu("My presets",userMenu);
     menu.setLookAndFeel(&getLookAndFeel());
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&presetSelector).withMinimumWidth(220).withStandardItemHeight(28),
         [safe](int choice) {
