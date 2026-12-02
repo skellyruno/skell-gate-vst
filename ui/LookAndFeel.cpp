@@ -53,7 +53,6 @@ void SkellLookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& b, bo
         juce::Graphics::ScopedSaveState saved(g);
         const bool undo=b.getName()=="PRESET_UNDO";
         const float cx=b.getWidth()*.5f, cy=b.getHeight()*.5f;
-        g.addTransform(juce::AffineTransform::scale(undo?1.f:-1.f,1.f,cx,cy));
         juce::Path arrow;
         // Match the supplied 24 px reference: horizontal stem, open
         // chevron arrowhead, rounded return curve. Mirror exactly for redo.
@@ -65,7 +64,12 @@ void SkellLookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& b, bo
         arrow.lineTo(cx-6.2f,cy-3.6f);
         arrow.lineTo(cx-1.8f,cy+.8f);
         g.setColour(skell::theme::colour(skell::theme::bone).withAlpha(b.isEnabled()?1.f:.33f));
-        g.strokePath(arrow,juce::PathStrokeType(1.65f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+        // Compact glyph, matching the visual weight of adjacent navigation
+        // buttons. Retain the full-size hardware face and click target.
+        constexpr float glyphScale=.75f;
+        arrow.applyTransform(juce::AffineTransform::scale(
+            undo?glyphScale:-glyphScale,glyphScale,cx,cy));
+        g.strokePath(arrow,juce::PathStrokeType(1.5f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
         return;
     }
     g.setColour(b.getToggleState() && !skell::theme::matteBlack()

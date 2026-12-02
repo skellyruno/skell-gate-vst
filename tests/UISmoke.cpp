@@ -564,6 +564,30 @@ int main() {
     }
     if (undoButton->getButtonText().isNotEmpty() || redoButton->getButtonText().isNotEmpty() ||
         undoButton->getWidth()!=previousPreset->getWidth() || redoButton->getWidth()!=nextPreset->getWidth()) return 91;
+    // Render the actual history glyphs separately from their shared face
+    // to guard against a future oversized icon or missing disabled symbol.
+    for (auto* button : {undoButton,redoButton}) {
+        const bool wasEnabled=button->isEnabled();
+        for (const bool enabled : {false,true}) {
+            button->setEnabled(enabled);
+            juce::Image glyph(juce::Image::ARGB,button->getWidth(),button->getHeight(),true);
+            juce::Graphics graphics(glyph);
+            button->getLookAndFeel().drawButtonText(graphics,*button,false,false);
+            juce::Rectangle<int> ink;
+            for (int y=0;y<glyph.getHeight();++y)
+                for (int x=0;x<glyph.getWidth();++x)
+                    if (glyph.getPixelAt(x,y).getAlpha()>32)
+                        ink=ink.getUnion(juce::Rectangle<int>(x,y,1,1));
+            if (ink.getWidth()<7 || ink.getWidth()>13 ||
+                ink.getHeight()<8 || ink.getHeight()>14 ||
+                std::abs(ink.getCentreX()-button->getWidth()/2)>2 ||
+                std::abs(ink.getCentreY()-button->getHeight()/2)>2) {
+                std::cerr << "UI_HISTORY: compact history glyph bounds " << ink.toString() << "\n";
+                return 97;
+            }
+        }
+        button->setEnabled(wasEnabled);
+    }
     previousPreset->onClick();
     if (engine->currentPresetName()=="Default") {
         std::cerr << "UI_PRESET: previous preset did not navigate\n";
