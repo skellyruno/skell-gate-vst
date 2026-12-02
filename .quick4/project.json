@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "repository": "skellyruno/skell-gate-vst",
+  "quick4_commit": "e805e0724ac71ddf58d048eaf4817a8f5660dc99",
+  "inspected_commit": "9618e6f31689973809b03b897b6b50d595294b34",
+  "inspected_cmake_blob": "c81f31c716948e537d2c34f1ac173ca82df121ae",
+  "mode": "custom-renderer",
+  "profile": null,
+  "target": "SkellGlitchUISmoke",
+  "option": "SKELL_BUILD_UI_SMOKE",
+  "juce_tag": "8.0.10",
+  "verification": "preflight-only; native exact-revision checks required"
+}
