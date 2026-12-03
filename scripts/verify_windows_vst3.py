@@ -89,7 +89,9 @@ def _verify_pe32_plus_x64(binary: Path) -> None:
         _fail(f"VST3 module must use PE32+ (0x20b), got 0x{optional_magic:04x}")
 
 
-def verify_bundle(bundle: Path, cmake_file: Path, source_sha: str = "") -> dict[str, Any]:
+def verify_bundle(
+    bundle: Path, cmake_file: Path, source_sha: str = "", *, normalize_staged_metadata: bool = False
+) -> dict[str, Any]:
     product, version, vendor = _cmake_identity(cmake_file)
     if bundle.name != f"{product}.vst3" or not bundle.is_dir():
         _fail(f"Expected a VST3 bundle directory named {product}.vst3")
@@ -112,7 +114,8 @@ def verify_bundle(bundle: Path, cmake_file: Path, source_sha: str = "") -> dict[
 
     try:
         metadata_text = moduleinfo.read_text(encoding="utf-8")
-        metadata = json.loads(_strip_steinberg_json5_trailing_commas(metadata_text))
+        normalized_metadata = _strip_steinberg_json5_trailing_commas(metadata_text)
+        metadata = json.loads(normalized_metadata)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         _fail(f"moduleinfo.json is not valid Steinberg JSON5-compatible metadata: {exc}")
     if not isinstance(metadata, dict):
@@ -140,6 +143,10 @@ def verify_bundle(bundle: Path, cmake_file: Path, source_sha: str = "") -> dict[
         _fail(f"VST3 metadata vendor mismatch: expected {vendor!r}, got {actual_vendor!r}")
 
     _verify_pe32_plus_x64(binary)
+    if normalize_staged_metadata and normalized_metadata != metadata_text:
+        # Only the staged package requested by the caller is writable. Hash
+        # the final manifest input, rather than the unmodified compiler output.
+        moduleinfo.write_text(normalized_metadata, encoding="utf-8", newline="\n")
     return {
         "schema_version": 1,
         "product": product,
@@ -165,9 +172,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cmake-file", type=Path, default=Path("CMakeLists.txt"))
     parser.add_argument("--source-sha", default="")
     parser.add_argument("--manifest-out", type=Path)
+    parser.add_argument("--normalize-staged-metadata", action="store_true",
+                        help="Remove JUCE/Steinberg trailing commas in the staged bundle")
     args = parser.parse_args(argv)
     try:
-        manifest = verify_bundle(args.bundle, args.cmake_file, args.source_sha)
+        manifest = verify_bundle(args.bundle, args.cmake_file, args.source_sha,
+                                 normalize_staged_metadata=args.normalize_staged_metadata)
         rendered = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
         if args.manifest_out:
             args.manifest_out.parent.mkdir(parents=True, exist_ok=True)
