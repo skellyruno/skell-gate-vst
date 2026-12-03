@@ -91,12 +91,20 @@ static int stress(int rate){
     int count=rate==192000?2:4;constexpr int block=256,seconds=30;std::vector<std::unique_ptr<SkellGlitchAudioProcessor>> instances;
     Head host;juce::MidiBuffer midi;juce::AudioBuffer<float> b(2,block),input(2,block);std::vector<double> times;times.reserve(size_t(rate*seconds/block));
     for(int i=0;i<count;++i){auto p=std::make_unique<SkellGlitchAudioProcessor>();p->loadFactoryPreset(2);param(*p,"nativeRack",1);param(*p,"glitchMix",100);param(*p,"nativeFilterMix",100);p->prepareToPlay(rate,block);p->setPlayHead(&host);instances.push_back(std::move(p));}
-    int misses=0,cpuMisses=0;double peak=0,cpuMax=0;const auto startNew=allocs;
+    int misses=0,cpuMisses=0,warmupMisses=0;double peak=0,cpuMax=0;const auto startNew=allocs;
     for(int at=0;at+block<=rate*seconds;at+=block){host.at(at,rate);for(int i=0;i<block;++i)for(int c=0;c<2;++c)input.setSample(c,i,signal(at+i,rate,c));double elapsed=0,cpu=0;
         for(auto& p:instances){for(int c=0;c<2;++c)b.copyFrom(c,0,input,c,0,block);auto start=std::chrono::steady_clock::now();auto cpuStart=threadCpu();countNew=true;p->processBlock(b,midi);countNew=false;cpu+=threadCpu()-cpuStart;elapsed+=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();for(int c=0;c<2;++c)for(int i=0;i<block;++i){const auto v=b.getSample(c,i);if(!std::isfinite(v))return 12;peak=std::max(peak,double(std::abs(v)));}}
-        if(at>=16*block){times.push_back(elapsed*1000);if(elapsed>double(block)/rate)++misses;if(cpu>double(block)/rate)++cpuMisses;cpuMax=std::max(cpuMax,cpu*1000);}
+        // Include startup in the deadline gate. The first 16 callbacks may
+        // be reported separately, but must not be silently excluded.
+        times.push_back(elapsed*1000);
+        if(elapsed>double(block)/rate){++misses;if(at<16*block)++warmupMisses;}
+        if(cpu>double(block)/rate)++cpuMisses;
+        cpuMax=std::max(cpuMax,cpu*1000);
     }
     for(auto& p:instances)p->setPlayHead(nullptr);std::sort(times.begin(),times.end());
-    std::printf("merged_stress rate=%d instances=%d seconds=%d callbacks=%zu median_ms=%.6f p95_ms=%.6f max_ms=%.6f misses=%d peak=%.7f observed_new=%zu cpu_misses=%d cpu_max_ms=%.6f\n",rate,count,seconds,times.size(),times[times.size()/2],times[times.size()*95/100],times.back(),misses,peak,allocs-startNew,cpuMisses,cpuMax);return allocs!=startNew?13:0;
+    std::printf("merged_stress rate=%d instances=%d seconds=%d callbacks=%zu median_ms=%.6f p95_ms=%.6f max_ms=%.6f misses=%d peak=%.7f observed_new=%zu cpu_misses=%d cpu_max_ms=%.6f warmup_misses=%d p99_ms=%.6f\n",rate,count,seconds,times.size(),times[times.size()/2],times[times.size()*95/100],times.back(),misses,peak,allocs-startNew,cpuMisses,cpuMax,warmupMisses,times[times.size()*99/100]);
+    if(allocs!=startNew)return 13;
+    // A failed deadline gate is a test failure, even if every sample is finite.
+    return (misses>0||cpuMisses>0)?14:0;
 }
 int main(int argc,char**argv){juce::ScopedJuceInitialiser_GUI gui;if(argc>1)return stress(std::atoi(argv[1]));if(auto r=parity())return r;return latencyAndSeek();}
