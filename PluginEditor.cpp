@@ -296,7 +296,12 @@ public:
         addAndMakeVisible(advanced);
         updatePage();
     }
+    void syncProjectOptions() {
+        manualCopy.setToggleState(processor.gateFirst.load(),juce::dontSendNotification);
+        jitter.setToggleState(processor.titleJitter.load(),juce::dontSendNotification);
+    }
     void updatePage() {
+        syncProjectOptions();
         const bool detail=advanced.getToggleState();
         advanced.setButtonText(detail?"QUICK":"ADVANCED");
         if (getWidth()>0) setSize(getWidth(),detail?602:386);
@@ -478,7 +483,7 @@ SkellGlitchAudioProcessorEditor::SkellGlitchAudioProcessorEditor(SkellGlitchAudi
     canvas.addAndMakeVisible(*settings);
     settings->setBounds(600, 73, 332, 386);
     settings->setVisible(false);
-    top.settings.onClick = [this] { settings->setVisible(!settings->isVisible()); settings->toFront(false); };
+    top.settings.onClick = [this] { settings->syncProjectOptions(); settings->setVisible(!settings->isVisible()); settings->toFront(false); };
     // Same skull-click appearance workflow as SkellKey and the SkellCore quickstart.
     top.skull.onClick = [this] {
         // Only the three muted SkellCore skins: charcoal green, purple,

@@ -63,6 +63,9 @@ public:
 private:
     void handleAsyncUpdate() override;
     void publishWaveform();
+    juce::ValueTree snapshotParameters();
+    bool validateAndCompleteState(juce::ValueTree&) const;
+    void restoreParameters(const juce::ValueTree&);
     float parameter(const char*) const;
     void setParameter(const char*, float);
     void setPattern(const std::array<int, 16>& pattern);

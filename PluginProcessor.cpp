@@ -2,6 +2,8 @@
 #include "PluginEditor.h"
 #include <cmath>
 #include <limits>
+#include <locale>
+#include <sstream>
 
 namespace {
 using P = juce::AudioProcessorValueTreeState;
@@ -254,6 +256,8 @@ void SkellGlitchAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
     int64_t previousGateCycle = INT64_MIN;
     float cachedGateTarget = 1.f;
     bool cachedStepReverse = false;
+    int visualStep=0, visualReverse=0;
+    float visualPhase=0.f;
     for (int i = 0; i < samples; ++i) {
         while (midiIt != midiEnd && (*midiIt).samplePosition <= i) {
             const auto event = *midiIt;
@@ -289,8 +293,8 @@ void SkellGlitchAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
         const double absoluteGateCycle = position.beat / gateCycleQuarter;
         const int64_t gateCycleIndex = static_cast<int64_t>(std::floor(absoluteGateCycle));
         const int step = sequencer.stepAt(absoluteGateCycle - std::floor(absoluteGateCycle), steps, swing);
-        displayStep.store(step, std::memory_order_relaxed);
-        displayPhase.store(static_cast<float>(position.phase), std::memory_order_relaxed);
+        visualStep=step;
+        visualPhase=static_cast<float>(position.phase);
         if (source == skell::dsp::TriggerRouter::Sidechain && hasSidechain)
             triggers.processSidechain(hasSidechain && sidechain.getNumChannels() > 1
                 ? .5f * (std::abs(sidechain.getSample(0, i)) + std::abs(sidechain.getSample(1, i)))
@@ -311,7 +315,7 @@ void SkellGlitchAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
             chaosEvent == skell::dsp::GlitchRandomizer::Flip ||
             chaosEvent == skell::dsp::GlitchRandomizer::Stutter ||
             chaosEvent == skell::dsp::GlitchRandomizer::HalfTime);
-        displayReverse.store(needsReverse ? 1 : 0, std::memory_order_relaxed);
+        visualReverse=needsReverse?1:0;
         float inside[2]{}, outside[2]{}, dry[2]{};
         float shaped[2]{};
         const float low = lowSmoothed.getNextValue();
@@ -378,6 +382,10 @@ void SkellGlitchAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
         triggers.tick();
         ++sampleCounter;
     }
+    // The UI consumes block-rate telemetry; publish once per callback.
+    displayStep.store(visualStep,std::memory_order_relaxed);
+    displayPhase.store(visualPhase,std::memory_order_relaxed);
+    displayReverse.store(visualReverse,std::memory_order_relaxed);
     clock.advance(samples);
     // Never write into additional input-only buses: a host may expose sidechain channels
     // through read-only memory in the process buffer.
@@ -394,28 +402,87 @@ void SkellGlitchAudioProcessor::processBlock(juce::AudioBuffer<double>& buffer, 
         for (int i = 0; i < tmp.getNumSamples(); ++i) buffer.setSample(ch, i, tmp.getSample(ch, i));
 }
 
-void SkellGlitchAudioProcessor::getStateInformation(juce::MemoryBlock& data) {
-    auto snapshot = apvts.copyState();
-    snapshot.setProperty("gateFirst", gateFirst.load(), nullptr);
-    snapshot.setProperty("titleJitter", titleJitter.load(), nullptr);
-    for (int i = 0; i < 2; ++i) if (ab[static_cast<size_t>(i)].isValid()) {
-        auto xml = ab[static_cast<size_t>(i)].createXml();
-        snapshot.setProperty(i == 0 ? "abA" : "abB", xml->toString(), nullptr);
+// Parameter-only snapshots must never include nested A/B slots. Each
+// preset and slot contains its own non-automatable routing state as well.
+juce::ValueTree SkellGlitchAudioProcessor::snapshotParameters() {
+    auto snapshot=apvts.copyState();
+    snapshot.setProperty("gateFirst",gateFirst.load(),nullptr);
+    snapshot.setProperty("titleJitter",titleJitter.load(),nullptr);
+    snapshot.removeProperty("abA",nullptr);
+    snapshot.removeProperty("abB",nullptr);
+    return snapshot;
+}
+bool SkellGlitchAudioProcessor::validateAndCompleteState(juce::ValueTree& tree) const {
+    if (!tree.isValid() || !tree.hasType(apvts.state.getType())) return false;
+    // Old presets can omit parameters added by later versions. Complete
+    // them from declared defaults, never the previously loaded project.
+    // Keep unrecognised properties for forward-compatible state roundtrips.
+    for (auto* base : getParameters()) {
+        auto* p=dynamic_cast<juce::RangedAudioParameter*>(base);
+        if (!p) continue;
+        juce::ValueTree found;
+        for (const auto& child : tree) {
+            if (child.getProperty("id").toString()!=p->getParameterID()) continue;
+            if (!child.hasType("PARAM") || found.isValid()) return false;
+            found=child;
+        }
+        const float fallback=p->convertFrom0to1(p->getDefaultValue());
+        if (!found.isValid()) {
+            found=juce::ValueTree("PARAM");
+            found.setProperty("id",p->getParameterID(),nullptr);
+            found.setProperty("value",fallback,nullptr);
+            tree.appendChild(found,nullptr);
+        } else if (found.hasProperty("value")) {
+            const auto value=found.getProperty("value");
+            // XML represents numbers as strings. Reject corrupt values
+            // before JUCE updates any live parameter or integer choices.
+            std::istringstream input(value.toString().trim().toStdString());
+            input.imbue(std::locale::classic());
+            double numeric=0.0;
+            if (!(input>>numeric) || !input.eof() || !std::isfinite(numeric) ||
+                std::abs(numeric)>std::numeric_limits<float>::max()) return false;
+            const auto& range=p->getNormalisableRange();
+            if (numeric<range.start || numeric>range.end)
+                found.setProperty("value",std::clamp(numeric,static_cast<double>(range.start),
+                                                     static_cast<double>(range.end)),nullptr);
+        } else found.setProperty("value",fallback,nullptr);
     }
-    if (auto xml = snapshot.createXml()) copyXmlToBinary(*xml, data);
+    return true;
+}
+void SkellGlitchAudioProcessor::restoreParameters(const juce::ValueTree& tree) {
+    gateFirst.store(static_cast<bool>(tree.getProperty("gateFirst",false)));
+    titleJitter.store(static_cast<bool>(tree.getProperty("titleJitter",true)));
+    auto clean=tree.createCopy();
+    clean.removeProperty("abA",nullptr);
+    clean.removeProperty("abB",nullptr);
+    apvts.replaceState(clean);
+}
+void SkellGlitchAudioProcessor::getStateInformation(juce::MemoryBlock& data) {
+    auto snapshot=snapshotParameters();
+    for (int i=0;i<2;++i) if (ab[static_cast<size_t>(i)].isValid()) {
+        if (auto xml=ab[static_cast<size_t>(i)].createXml())
+            snapshot.setProperty(i==0?"abA":"abB",xml->toString(),nullptr);
+    }
+    if (auto xml=snapshot.createXml()) copyXmlToBinary(*xml,data);
 }
 void SkellGlitchAudioProcessor::setStateInformation(const void* data, int bytes) {
-    if (auto xml = getXmlFromBinary(data, bytes)) {
-        const auto tree = juce::ValueTree::fromXml(*xml);
-        if (tree.isValid() && tree.hasType(apvts.state.getType())) {
-            gateFirst.store(static_cast<bool>(tree.getProperty("gateFirst", false)));
-            titleJitter.store(static_cast<bool>(tree.getProperty("titleJitter", true)));
-            for (int i = 0; i < 2; ++i) {
-                const juce::String slot = tree.getProperty(i == 0 ? "abA" : "abB").toString();
-                if (auto slotXml = juce::parseXML(slot)) ab[static_cast<size_t>(i)] = juce::ValueTree::fromXml(*slotXml);
+    if (auto xml=getXmlFromBinary(data,bytes)) {
+        auto tree=juce::ValueTree::fromXml(*xml);
+        if (!validateAndCompleteState(tree)) return;
+        // A missing/invalid slot must clear the previous project's slot.
+        std::array<juce::ValueTree,2> slots;
+        for (int i=0;i<2;++i) {
+            if (auto slotXml=juce::parseXML(tree.getProperty(i==0?"abA":"abB").toString())) {
+                auto slot=juce::ValueTree::fromXml(*slotXml);
+                if (validateAndCompleteState(slot)) {
+                    slot.removeProperty("abA",nullptr);
+                    slot.removeProperty("abB",nullptr);
+                    slots[static_cast<size_t>(i)]=std::move(slot);
+                }
             }
-            apvts.replaceState(tree);
         }
+        ab=std::move(slots);
+        restoreParameters(tree);
     }
 }
 float SkellGlitchAudioProcessor::parameter(const char* name) const { return raw(apvts, name); }
@@ -499,11 +566,11 @@ void SkellGlitchAudioProcessor::loadFactoryPreset(int index) {
 }
 void SkellGlitchAudioProcessor::snapshotAB(int slot) {
     if (slot < 0 || slot > 1) return;
-    ab[static_cast<size_t>(slot)] = apvts.copyState().createCopy();
+    ab[static_cast<size_t>(slot)] = snapshotParameters();
 }
 void SkellGlitchAudioProcessor::recallAB(int slot) {
     if (slot < 0 || slot > 1 || !ab[static_cast<size_t>(slot)].isValid()) return;
-    apvts.replaceState(ab[static_cast<size_t>(slot)].createCopy());
+    restoreParameters(ab[static_cast<size_t>(slot)]);
 }
 void SkellGlitchAudioProcessor::copyAB(int source, int destination) {
     if (source < 0 || source > 1 || destination < 0 || destination > 1 || !ab[static_cast<size_t>(source)].isValid()) return;
@@ -513,16 +580,25 @@ juce::File SkellGlitchAudioProcessor::userPresetFolder() {
     return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Skelly/Skell-Glitch/Presets");
 }
 bool SkellGlitchAudioProcessor::saveUserPreset(const juce::File& file, const juce::String& name) {
-    auto state = apvts.copyState();
-    state.setProperty("presetName", name, nullptr);
-    if (auto xml = state.createXml()) { file.getParentDirectory().createDirectory(); return xml->writeTo(file); }
+    auto state=snapshotParameters();
+    state.setProperty("presetName",name,nullptr);
+    if (auto xml=state.createXml()) {
+        if (!file.getParentDirectory().createDirectory()) return false;
+        // Write beside the target and replace only after a complete write.
+        // A full disk or a failed write must not destroy an existing preset.
+        juce::TemporaryFile temporary(file);
+        if (xml->writeTo(temporary.getFile()) && temporary.overwriteTargetFileWithTemporary()) {
+            setPresetName(name);
+            return true;
+        }
+    }
     return false;
 }
 bool SkellGlitchAudioProcessor::loadUserPreset(const juce::File& file) {
-    if (auto xml = juce::XmlDocument::parse(file)) {
-        auto tree = juce::ValueTree::fromXml(*xml);
-        if (tree.isValid() && tree.hasType(apvts.state.getType())) {
-            apvts.replaceState(tree);
+    if (auto xml=juce::XmlDocument::parse(file)) {
+        auto tree=juce::ValueTree::fromXml(*xml);
+        if (validateAndCompleteState(tree)) {
+            restoreParameters(tree);
             return true;
         }
     }

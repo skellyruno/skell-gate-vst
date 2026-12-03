@@ -1055,6 +1055,135 @@ int main() {
               << " stereo frames, elapsed=" << elapsed << " s, latency=0, UI callbacks=passed\n";
     editor.reset();
     processor->releaseResources();
+    // Exercise actual host-state, XML preset and A/B paths independently
+    // of the editor. Protect all 28 factory states and legacy defaults.
+    auto fresh=std::make_unique<SkellGlitchAudioProcessor>();
+    auto* original=dynamic_cast<SkellGlitchAudioProcessor*>(processor.get());
+    if (!original) return 106;
+    const auto equalParameters=[](SkellGlitchAudioProcessor& a, SkellGlitchAudioProcessor& b) {
+        if (a.getParameters().size()!=b.getParameters().size()) return false;
+        for (int i=0;i<a.getParameters().size();++i) {
+            const auto* p=dynamic_cast<juce::AudioProcessorParameterWithID*>(a.getParameters()[i]);
+            const auto* q=dynamic_cast<juce::AudioProcessorParameterWithID*>(b.getParameters()[i]);
+            if (!p || !q || p->paramID!=q->paramID || std::abs(p->getValue()-q->getValue())>1.e-6f) return false;
+        }
+        return true;
+    };
+    juce::TemporaryFile presetFile(".xml");
+    for (int id=0;id<28;++id) {
+        original->loadFactoryPreset(id);
+        original->gateFirst.store(id%2==0);
+        original->titleJitter.store(id%3==0);
+        juce::MemoryBlock saved;
+        original->getStateInformation(saved);
+        fresh->loadFactoryPreset((id+1)%28);
+        fresh->setStateInformation(saved.getData(),static_cast<int>(saved.getSize()));
+        if (!equalParameters(*original,*fresh) || original->currentPresetName()!=fresh->currentPresetName() ||
+            fresh->gateFirst.load()!=original->gateFirst.load() || fresh->titleJitter.load()!=original->titleJitter.load()) return 107;
+        const auto name="Roundtrip "+juce::String(id);
+        if (!original->saveUserPreset(presetFile.getFile(),name) || original->currentPresetName()!=name) return 108;
+        fresh->loadFactoryPreset((id+2)%28);
+        if (!fresh->loadUserPreset(presetFile.getFile()) || !equalParameters(*original,*fresh) ||
+            fresh->currentPresetName()!=name || fresh->gateFirst.load()!=original->gateFirst.load() ||
+            fresh->titleJitter.load()!=original->titleJitter.load()) return 109;
+    }
+    original->loadFactoryPreset(2); // Trap Chop
+    original->gateFirst.store(true); original->titleJitter.store(false);
+    original->snapshotAB(0);
+    original->loadFactoryPreset(11);
+    original->gateFirst.store(false); original->titleJitter.store(true);
+    original->snapshotAB(1);
+    original->recallAB(0);
+    if (original->currentPresetName()!="Trap Chop" || !original->gateFirst.load() || original->titleJitter.load()) return 110;
+    original->recallAB(1);
+    if (original->currentPresetName()!="Default" || original->gateFirst.load() || !original->titleJitter.load()) return 111;
+    juce::MemoryBlock projectWithSlots, projectWithoutSlots;
+    original->getStateInformation(projectWithSlots);
+    fresh->getStateInformation(projectWithoutSlots);
+    fresh->setStateInformation(projectWithSlots.getData(),static_cast<int>(projectWithSlots.getSize()));
+    fresh->recallAB(0);
+    if (fresh->currentPresetName()!="Trap Chop" || !fresh->gateFirst.load()) return 112;
+    fresh->setStateInformation(projectWithoutSlots.getData(),static_cast<int>(projectWithoutSlots.getSize()));
+    const auto previousName=fresh->currentPresetName();
+    fresh->recallAB(0); fresh->recallAB(1);
+    if (fresh->currentPresetName()!=previousName) return 113;
+    // An incomplete legacy preset defaults omitted parameters rather than
+    // inheriting them from a previous project. A corrupted preset is rejected
+    // without partially changing a valid loaded state.
+    auto legacy=original->apvts.copyState();
+    for (int i=legacy.getNumChildren()-1;i>=0;--i)
+        if (legacy.getChild(i).getProperty("id").toString()=="mix") legacy.removeChild(i,nullptr);
+    legacy.removeProperty("gateFirst",nullptr); legacy.removeProperty("titleJitter",nullptr);
+    if (!legacy.createXml()->writeTo(presetFile.getFile())) return 114;
+    if (auto* mix=fresh->apvts.getParameter("mix")) mix->setValueNotifyingHost(0.f);
+    if (!fresh->loadUserPreset(presetFile.getFile()) || fresh->apvts.getRawParameterValue("mix")->load()!=100.f ||
+        fresh->gateFirst.load() || !fresh->titleJitter.load()) return 115;
+    auto corrupt=fresh->apvts.copyState();
+    for (const auto& child:corrupt) if (child.getProperty("id").toString()=="mode") {
+        auto invalid=child; invalid.setProperty("value","nan",nullptr);
+    }
+    const auto modeBefore=fresh->apvts.getRawParameterValue("mode")->load();
+    if (!corrupt.createXml()->writeTo(presetFile.getFile()) || fresh->loadUserPreset(presetFile.getFile()) ||
+        fresh->apvts.getRawParameterValue("mode")->load()!=modeBefore) return 116;
+    std::cout << "STATE_ROUNDTRIP: 28 host states, 28 XML presets, A/B routing, missing slots, legacy defaults and corrupt XML passed\n";
+    fresh.reset();
     processor.reset();
+    // Serial instances on one simulated audio thread, with a bounded
+    // memory budget at high rates. This measures actual processor callbacks,
+    // not the UI renderer or synthetic primitive kernels. Timing is
+    // reported, not asserted, because shared CI scheduling is nondeterministic.
+    constexpr int blockSize=256;
+    for (int rate : {44100,48000,96000,192000}) {
+        const int count=rate>=192000?2:4;
+        std::vector<std::unique_ptr<SkellGlitchAudioProcessor>> instances;
+        for (int i=0;i<count;++i) {
+            auto instance=std::make_unique<SkellGlitchAudioProcessor>();
+            instance->loadFactoryPreset(i%3==0?2:i%3==1?11:17);
+            instance->prepareToPlay(rate,blockSize);
+            instances.push_back(std::move(instance));
+        }
+        TestPlayHead playback;
+        playback.position.setBpm(128.0); playback.position.setIsPlaying(true);
+        for (auto& instance:instances) instance->setPlayHead(&playback);
+        juce::AudioBuffer<float> input(2,blockSize), scratch(2,blockSize);
+        std::vector<double> callbacks;
+        const int blocks=(rate*4)/blockSize;
+        callbacks.reserve(static_cast<size_t>(blocks));
+        int misses=0; double peak=0.0;
+        for (int block=0;block<blocks;++block) {
+            const auto sample=static_cast<juce::int64>(block)*blockSize;
+            playback.position.setTimeInSamples(sample);
+            playback.position.setPpqPosition(static_cast<double>(sample)*128.0/(60.0*rate));
+            for (int i=0;i<blockSize;++i) {
+                const double t=static_cast<double>(sample+i)/rate;
+                const double env=.1+.5*std::exp(-12.0*std::fmod(t,.125));
+                const float v=static_cast<float>(env*(.6*std::sin(1382.30076758*t)+.25*std::sin(4310.26512072*t)));
+                input.setSample(0,i,v); input.setSample(1,i,-v*.8f);
+            }
+            double duration=0.0;
+            for (auto& instance:instances) {
+                for (int c=0;c<2;++c) scratch.copyFrom(c,0,input,c,0,blockSize);
+                const auto start=std::chrono::steady_clock::now();
+                instance->processBlock(scratch,midi);
+                duration+=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
+                if (instance->getLatencySamples()!=0) return 117;
+                for (int c=0;c<2;++c) for (int i=0;i<blockSize;++i) {
+                    const auto v=scratch.getSample(c,i);
+                    if (!std::isfinite(v)) return 118;
+                    peak=std::max(peak,static_cast<double>(std::abs(v)));
+                }
+            }
+            if (block>=16) {
+                callbacks.push_back(duration*1000.0);
+                if (duration>static_cast<double>(blockSize)/rate) ++misses;
+            }
+        }
+        for (auto& instance:instances) { instance->setPlayHead(nullptr); instance->releaseResources(); }
+        std::sort(callbacks.begin(),callbacks.end());
+        std::cout << "MULTI_INSTANCE: rate=" << rate << " instances=" << count
+                  << " blocks=" << callbacks.size() << " median_ms=" << callbacks[callbacks.size()/2]
+                  << " p95_ms=" << callbacks[callbacks.size()*95/100] << " max_ms=" << callbacks.back()
+                  << " deadline_misses=" << misses << " peak=" << peak << "\n";
+    }
     return 0;
 }
