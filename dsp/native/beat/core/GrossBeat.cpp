@@ -1183,7 +1183,7 @@ void stepDraw (std::vector<EditPoint>& points, double x0, double x1, float y)
     else
         addPoint (out, x0, y, 2, 0.0f);
     // its end: back to the old level, unless a point is there already
-    const bool endHasPoint = std::any_of (out.begin(), out.end(), [x1, eps] (const EditPoint& p) { return std::abs (p.x - x1) < eps; });
+    const bool endHasPoint = std::any_of (out.begin(), out.end(), [x1, threshold = eps] (const EditPoint& p) { return std::abs (p.x - x1) < threshold; });
     if (! endHasPoint && x1 < barLength - eps)
         addPoint (out, x1, after, 2, 0.0f);
     if (x1 >= barLength - eps) // (a step to the bar's end: the end point holds the step's level)
@@ -1799,16 +1799,16 @@ struct Engine::Impl
                     // Walk the short window once. Computing the modulo and
                     // ring age independently for each of 33 taps made the
                     // validity edge substantially more expensive than a full window.
-                    auto pos=idx>=static_cast<std::uint32_t>(guard)
+                    auto ringPos=idx>=static_cast<std::uint32_t>(guard)
                         ? idx-static_cast<std::uint32_t>(guard)
                         : idx+L-static_cast<std::uint32_t>(guard);
-                    auto distance=write>=pos ? write-pos : write+L-pos;
+                    auto distance=write>=ringPos ? write-ringPos : write+L-ringPos;
                     for(int tap=0;tap<=2*guard;++tap) {
                         if(distance>0 && distance<=dirty) {
-                            const auto* src=frame(pos);
-                            const auto off=2*tap; window[off]=src[0]; window[off+1]=src[1];
+                            const auto* src=frame(ringPos);
+                            const auto off=static_cast<std::size_t>(2*tap); window[off]=src[0]; window[off+1]=src[1];
                         }
-                        if (++pos==L) pos=0;
+                        if (++ringPos==L) ringPos=0;
                         distance=distance==0?L-1:distance-1;
                     }
                     kernel(R,window.data()+2*guard,fr,outL[i],outR[i]);

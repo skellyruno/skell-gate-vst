@@ -198,6 +198,37 @@ static void sliceTest() {
     for (double position : {2.0, 40.5, 100.0, 190.25, 297.0})
         approx(wrapping.readFinished(0, position), .625, 1e-6,
                "ring-buffer wrap changed Hermite read");
+    // Use varying samples (not a constant pattern) across several physical
+    // wraps and after logical clear/reprepare. The cursor must track the
+    // original absolute-index modulo exactly in mono and stereo.
+    for (int channels : {1, 2}) {
+        SliceCapture ring;
+        ring.prepare(channels, 3001); // non-power-of-two capacity
+        for (int pass = 0; pass < 3; ++pass) {
+            if (pass == 1) ring.clear();
+            if (pass == 2) ring.prepare(channels, 2048);
+            int64_t written = 0;
+            for (int slice = 0; slice < 70; ++slice) {
+                const int length = 257 + slice % 61;
+                const auto sample = [](int64_t at) {
+                    return static_cast<float>((at * 37 + 19) % 1024 - 512) / 1024.f;
+                };
+                for (int i = 0; i < length; ++i) {
+                    const float v = sample(written + i);
+                    ring.write(v, -v);
+                }
+                ring.onBoundary();
+                for (int i = 2; i < length - 2; ++i) {
+                    const float v = sample(written + i);
+                    check(ring.readFinished(0, i) == v, "physical ring cursor changed left sample");
+                    check(ring.readFinished(1, i) == (channels == 1 ? v : -v),
+                          "physical ring cursor changed channel sample");
+                }
+                written += length;
+                check(ring.totalWritten() == written, "absolute capture history changed");
+            }
+        }
+    }
 }
 static void gateTest() {
     GateSequencer g;

@@ -7,7 +7,6 @@ namespace lynx::flcurve
 {
 namespace
 {
-constexpr double pi = 3.14159265358979323846;
 const double lnMillion = std::log (1000001.0);
 
 // FL's Round: to the nearest, ties to even (the FPU's mode)
