@@ -18,5 +18,13 @@ private:
     uint64_t lastFlip = UINT64_MAX;
     int lastReverse = -1, lastStep = -1;
     float lastPhase = -1.f;
-    int idleFrames = 0;
+    void paintBezel(juce::Graphics&) const;
+    juce::Image bezel;
+    int bezelSkin=-1;
+    float bezelScale=0.f;
+    std::array<float,160> lastPeaks{};
+    std::array<int,32> lastStates{};
+    std::array<std::atomic<float>*,32> stepStates{};
+    int lastMode=-1,lastCount=-1;
+    bool lastPlaying=false,lastPowered=false;
 };
