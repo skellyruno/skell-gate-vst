@@ -1183,7 +1183,7 @@ void stepDraw (std::vector<EditPoint>& points, double x0, double x1, float y)
     else
         addPoint (out, x0, y, 2, 0.0f);
     // its end: back to the old level, unless a point is there already
-    const bool endHasPoint = std::any_of (out.begin(), out.end(), [x1] (const EditPoint& p) { return std::abs (p.x - x1) < eps; });
+    const bool endHasPoint = std::any_of (out.begin(), out.end(), [x1, eps] (const EditPoint& p) { return std::abs (p.x - x1) < eps; });
     if (! endHasPoint && x1 < barLength - eps)
         addPoint (out, x1, after, 2, 0.0f);
     if (x1 >= barLength - eps) // (a step to the bar's end: the end point holds the step's level)
