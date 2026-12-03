@@ -10,6 +10,7 @@ public:
     void drawRotarySlider(juce::Graphics&, int, int, int, int, float, float, float, juce::Slider&) override;
     void drawComboBox(juce::Graphics&, int, int, bool, int, int, int, int, juce::ComboBox&) override;
     void drawPopupMenuBackground(juce::Graphics&, int, int) override;
+    void drawLabel(juce::Graphics&, juce::Label&) override;
     void drawLinearSlider(juce::Graphics&, int, int, int, int, float, float, float,
                           juce::Slider::SliderStyle, juce::Slider&) override;
     juce::Font getComboBoxFont(juce::ComboBox&) override;

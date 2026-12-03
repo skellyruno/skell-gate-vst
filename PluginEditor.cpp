@@ -327,10 +327,10 @@ public:
             g.drawFittedText("Advanced: timing, trigger and detailed controls.",16,335,getWidth()-32,40,juce::Justification::centredLeft,2,.85f);
             return;
         }
-        g.drawText("EFFECT CONTROLS",18,37,250,15,juce::Justification::centredLeft);
-        g.drawText("TIMING & BEHAVIOUR",18,263,250,15,juce::Justification::centredLeft);
+        g.drawText("EFFECT CONTROLS",18,45,250,14,juce::Justification::centredLeft);
+        g.drawText("TIMING & BEHAVIOUR",18,264,250,15,juce::Justification::centredLeft);
         for (int i = 0; i < labels.size(); ++i)
-            g.drawText(labels[i].toUpperCase(), 18, 53 + i * 30, 126, 22, juce::Justification::centredLeft);
+            g.drawText(labels[i].toUpperCase(), 18, 62 + i * 29, 126, 22, juce::Justification::centredLeft);
         constexpr const char* comboLabels[] = {"TRIGGER SOURCE", "LATENCY", "GATE CURVE",
                                                "REVERSE STYLE", "GATE RATE"};
         for (size_t i = 0; i < 5; ++i)
@@ -352,7 +352,7 @@ public:
             return;
         }
         for (size_t i = 0; i < sliders.size(); ++i)
-            sliders[i]->setBounds(132, 53 + static_cast<int>(i) * 30, getWidth() - 148, 22);
+            sliders[i]->setBounds(132, 62 + static_cast<int>(i) * 29, getWidth() - 148, 22);
         for (size_t i = 0; i < combos.size(); ++i)
             combos[i]->setBounds(132, 282 + static_cast<int>(i) * 30, getWidth() - 148, 25);
         const int half=(getWidth()-38)/2;

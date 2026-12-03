@@ -329,6 +329,23 @@ void SkellLookAndFeel::drawComboBox(juce::Graphics& g, int w, int h, bool isDown
                          float(w-13),h*.62f);
     g.fillPath(triangle);
 }
+void SkellLookAndFeel::drawLabel(juce::Graphics& g, juce::Label& label) {
+    if (dynamic_cast<juce::Slider*>(label.getParentComponent())==nullptr || label.isBeingEdited()) {
+        juce::LookAndFeel_V4::drawLabel(g,label);
+        return;
+    }
+    // Keep text entry and accessibility native, but style the resting
+    // numeric readout as a recessed, softly rounded instrument window.
+    const auto r=label.getLocalBounds().toFloat().reduced(.8f);
+    g.setColour(skell::theme::colour(skell::theme::tile).darker(.52f));
+    g.fillRoundedRectangle(r,3.f);
+    g.setColour(skell::theme::colour(skell::theme::border).withAlpha(.82f));
+    g.drawRoundedRectangle(r,3.f,.8f);
+    g.setColour(skell::theme::colour(skell::theme::bone));
+    g.setFont(skell::theme::mono(12.5f));
+    g.drawFittedText(label.getText(),label.getLocalBounds().reduced(3,1),
+                     juce::Justification::centred,1);
+}
 void SkellLookAndFeel::drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h,
                                      float pos, float lo, float hi,
                                      juce::Slider::SliderStyle style, juce::Slider& slider) {

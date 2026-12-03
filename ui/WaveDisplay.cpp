@@ -84,8 +84,6 @@ void WaveDisplay::paint(juce::Graphics& g) {
                           : colour(border).withAlpha(.60f));
         g.drawLine(x,31.f,x,getHeight()-24.f,.85f);
     }
-    g.setColour(colour(dim).withAlpha(.25f));
-    g.drawLine(float(waveInset),getHeight()*.5f,getWidth()-float(waveInset),getHeight()*.5f,.65f);
     const float phase=std::clamp(processor.displayPhase.load(std::memory_order_relaxed),0.f,1.f);
     const bool reverse=processor.displayReverse.load(std::memory_order_relaxed)!=0;
     const float playX=float(skell::theme::waveInset)+(getWidth()-2.f*skell::theme::waveInset)*(reverse?1.f-phase:phase);
@@ -94,6 +92,8 @@ void WaveDisplay::paint(juce::Graphics& g) {
         if (peak.load(std::memory_order_relaxed)>.001f) { hasWaveform=true;break; }
     const int visible=std::max(1,static_cast<int>(160/zoom));
     if (hasWaveform) {
+        g.setColour(colour(dim).withAlpha(.25f));
+        g.drawLine(float(waveInset),getHeight()*.5f,getWidth()-float(waveInset),getHeight()*.5f,.65f);
         for(int bar=0;bar<160;++bar) {
             const auto src=static_cast<size_t>(std::clamp(static_cast<int>(bar*visible/160),0,159));
             const auto index=reverse?159-src:src;
@@ -116,7 +116,7 @@ void WaveDisplay::paint(juce::Graphics& g) {
         // The idle display breathes gently without inventing audio activity.
         const float breathing = .63f + .20f * std::sin(
             float(juce::Time::getMillisecondCounterHiRes() * .0023));
-        g.setColour(colour(bone).withAlpha(breathing));
+        g.setColour(colour(bone).withAlpha(.86f));
         g.setFont(regular(15.0f));
         g.drawText("WAITING FOR INPUT",getLocalBounds().reduced(26),
                    juce::Justification::centred);
