@@ -71,6 +71,12 @@ P::ParameterLayout SkellGlitchAudioProcessor::makeLayout() {
     choice("triggerSource", "Trigger source", {"Auto", "MIDI", "Sidechain", "Manual"}, 0);
     choice("latencyMode", "Latency mode", {"Zero", "Aligned"}, 0);
     boolean("deltaListen", "Delta listen", false);
+    boolean("nativeRack", "Native rack (47 samples)", false);
+    boolean("legacyEnabled", "Reverse / Gate enabled", true);
+    number("glitchMix", "Skell Beat / Glitch mix", 0, 100, 0, 1, 1);
+    number("nativeFilterMix", "Native filter mix", 0, 100, 0, 1, 1);
+    number("nativeCutoff", "Native filter cutoff", 0, 255, 170, 1, 1);
+    number("nativeResonance", "Native filter resonance", 0, 48, 32, 1, 1);
     return {std::make_move_iterator(v.begin()), std::make_move_iterator(v.end())};
 }
 
@@ -132,7 +138,7 @@ void SkellGlitchAudioProcessor::prepareToPlay(double sr, int) {
     mixSmoothed.reset(currentSampleRate, .015);
     mixSmoothed.setCurrentAndTargetValue(raw(apvts, "mix") / 100.f);
     bypassSmoothed.reset(currentSampleRate, .010);
-    bypassSmoothed.setCurrentAndTargetValue(raw(apvts, "power") >= .5f ? 1.f : 0.f);
+    bypassSmoothed.setCurrentAndTargetValue(raw(apvts,"power")>=.5f&&raw(apvts,"legacyEnabled")>=.5f?1.f:0.f);
     lowSmoothed.reset(currentSampleRate, .030);
     highSmoothed.reset(currentSampleRate, .030);
     lowSmoothed.setCurrentAndTargetValue(raw(apvts, "bandLow"));
@@ -146,19 +152,27 @@ void SkellGlitchAudioProcessor::prepareToPlay(double sr, int) {
     const int initialSliceSamples = std::max(16, static_cast<int>(std::round(clock.getSamplesPerSlice())));
     const int initialLatency = raw(apvts, "latencyMode") < .5f
         ? 0 : std::min(initialSliceSamples, delayCapacity - 8);
-    desiredLatency.store(initialLatency, std::memory_order_release);
-    displayLatency.store(initialLatency, std::memory_order_relaxed);
-    setLatencySamples(initialLatency);
+    nativePrepared=currentSampleRate>=8000. && currentSampleRate<=192000. && nativeRack.prepare(static_cast<int>(currentSampleRate));
+    const bool native=nativePrepared && raw(apvts,"nativeRack")>=.5f;
+    const int contract=2*initialLatency+int(native);
+    desiredContract.store(contract,std::memory_order_release);
+    appliedContract.store(contract,std::memory_order_release);
+    const int total=initialLatency+(native?skell::dsp::NativeRack::latency:0);
+    displayLatency.store(total,std::memory_order_relaxed);
+    setLatencySamples(total);
 }
 void SkellGlitchAudioProcessor::releaseResources() {
+    nativeRack.invalidate();
     displayTransport.store(0,std::memory_order_relaxed);
     displayReverse.store(0,std::memory_order_relaxed);
 }
 void SkellGlitchAudioProcessor::requestLatencyRefresh() { triggerAsyncUpdate(); }
 void SkellGlitchAudioProcessor::handleAsyncUpdate() {
-    const int latency = desiredLatency.load(std::memory_order_acquire);
-    if (latency != getLatencySamples()) setLatencySamples(latency);
-    displayLatency.store(getLatencySamples());
+    const int contract=desiredContract.load(std::memory_order_acquire);
+    const int total=contract/2+((contract&1)?skell::dsp::NativeRack::latency:0);
+    if(total!=getLatencySamples()) setLatencySamples(total);
+    appliedContract.store(contract,std::memory_order_release);
+    displayLatency.store(total);
 }
 void SkellGlitchAudioProcessor::publishWaveform() {
     const int count = capture.length();
@@ -202,12 +216,15 @@ void SkellGlitchAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
                   loopIndex, raw(apvts, "loopMs"));
     const auto sliceSamples = std::max(16, static_cast<int>(std::round(clock.getSamplesPerSlice())));
     const int requestedLatency = static_cast<int>(raw(apvts, "latencyMode")) == 0 ? 0 : std::min(sliceSamples, delayCapacity - 8);
-    if (requestedLatency != desiredLatency.load(std::memory_order_relaxed)) {
-        desiredLatency.store(requestedLatency, std::memory_order_release);
-        triggerAsyncUpdate();
+    const int requested=2*requestedLatency+int(nativePrepared&&raw(apvts,"nativeRack")>=.5f);
+    if(requested!=desiredContract.load(std::memory_order_relaxed)) {
+        desiredContract.store(requested,std::memory_order_release); triggerAsyncUpdate();
     }
-    const int latency = std::clamp(getLatencySamples(), 0, delayCapacity - 8);
-    displayLatency.store(latency, std::memory_order_relaxed);
+    const int contract=appliedContract.load(std::memory_order_acquire);
+    const bool nativeActive=(contract&1)!=0;
+    const int latency=std::clamp(contract/2,0,delayCapacity-8);
+    displayLatency.store(latency+(nativeActive?skell::dsp::NativeRack::latency:0),std::memory_order_relaxed);
+    const bool powered=!forceBypass&&raw(apvts,"power")>=.5f;
     const int mode = static_cast<int>(raw(apvts, "mode"));
     const int style = static_cast<int>(raw(apvts, "reverseStyle"));
     const int rate = static_cast<int>(raw(apvts, "gateRate"));
@@ -236,7 +253,8 @@ void SkellGlitchAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
     const bool aligned = latency > 0;
     const bool bothGateFirst = gateFirst.load(std::memory_order_relaxed);
     mixSmoothed.setTargetValue(mix);
-    bypassSmoothed.setTargetValue(raw(apvts, "power") >= .5f ? 1.f : 0.f);
+    if(forceBypass) bypassSmoothed.setCurrentAndTargetValue(0.f);
+    else bypassSmoothed.setTargetValue(powered&&raw(apvts,"legacyEnabled")>=.5f?1.f:0.f);
     lowSmoothed.setTargetValue(raw(apvts, "bandLow"));
     highSmoothed.setTargetValue(raw(apvts, "bandHigh"));
     for (auto& shaper : shapers) shaper.setTimes(attack, release);
@@ -285,7 +303,7 @@ void SkellGlitchAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
             if (!freeze) capture.onBoundary();
             if (timelineJump && !freeze) capture.clear();
             lastSlice = position.sliceIndex;
-            publishWaveform();
+            if(editorAttached.load(std::memory_order_relaxed)) publishWaveform();
             if (mode != 1) flipCounter.fetch_add(1, std::memory_order_relaxed);
             const auto bar = static_cast<int64_t>(std::floor(position.beat / std::max(1.0, clock.getBarLength())));
             chaosEvent = randomizer.choose(position.sliceIndex, seed, chaos, seedLock, bar);
@@ -387,10 +405,35 @@ void SkellGlitchAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
     displayPhase.store(visualPhase,std::memory_order_relaxed);
     displayReverse.store(visualReverse,std::memory_order_relaxed);
     clock.advance(samples);
+    nativeRack.process(buffer.getWritePointer(0),channels>1?buffer.getWritePointer(1):nullptr,
+                       samples,nativeActive,hostValid&&playing&&sync,ppq,tempo,
+                       powered?raw(apvts,"glitchMix")*.01f*mix:0.f,
+                       powered?raw(apvts,"nativeFilterMix")*.01f*mix:0.f,
+                       raw(apvts,"nativeCutoff"),raw(apvts,"nativeResonance"));
+    // Host bypass is a hard dry path, including the historical samples from
+    // before bypass was entered. Read the ORIGINAL input delay history, not
+    // a ring containing already-processed Reverse/Gate output.
+    if(forceBypass&&nativeActive) {
+        const int totalDelay=latency+skell::dsp::NativeRack::latency;
+        const int64_t first=sampleCounter-samples;
+        const auto validStart=nativeRack.validHistory()-samples;
+        for(int i=0;i<samples;++i) {
+            const auto at=first+i-totalDelay;
+            const bool valid=at>=0&&validStart+i>=totalDelay&&samples+totalDelay<delayCapacity;
+            const auto index=valid?static_cast<size_t>(at%delayCapacity):0u;
+            for(int ch=0;ch<channels;++ch)
+                buffer.setSample(ch,i,valid?dryDelay[static_cast<size_t>(ch)][index]:0.f);
+        }
+    }
     // Never write into additional input-only buses: a host may expose sidechain channels
     // through read-only memory in the process buffer.
 }
 
+void SkellGlitchAudioProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer,juce::MidiBuffer& midi) {
+    forceBypass=true;
+    processBlock(buffer,midi);
+    forceBypass=false;
+}
 void SkellGlitchAudioProcessor::processBlock(juce::AudioBuffer<double>& buffer, juce::MidiBuffer& midi) {
     // Double-precision host path uses a reusable float buffer, allocated here only if a
     // host specifically enables double processing (not advertised by this processor).

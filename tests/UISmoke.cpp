@@ -503,6 +503,19 @@ int main() {
         return 83;
     }
     if (advancedButton->getParentComponent()->getHeight()!=386 || advancedButton->getParentComponent()->getWidth()!=332) return 89;
+    auto* nativePage=dynamic_cast<juce::TextButton*>(findNamed(*editor,"SETTINGS_NATIVE"));
+    if(!nativePage || !visibleInEditor(nativePage)) return 121;
+    nativePage->onClick();
+    auto* nativeCutoff=dynamic_cast<juce::Slider*>(findNamed(*editor,"NATIVECUTOFF"));
+    if(!nativeCutoff || !visibleInEditor(nativeCutoff) || visibleInEditor(bandLow)) return 122;
+    nativeCutoff->setValue(155,juce::sendNotificationSync);
+    if(engine->apvts.getRawParameterValue("nativeCutoff")->load()!=155.f) return 123;
+    {
+        const auto scene=editor->createComponentSnapshot(editor->getLocalBounds(),true);
+        juce::FileOutputStream out(directory.getChildFile("Skell-Glitch-Native-960x720.png"));
+        if(out.failedToOpen()||!png.writeImageToStream(scene,out)) return 124;
+    }
+    nativeCutoff->setValue(170,juce::sendNotificationSync); nativePage->onClick();
     bandLow->setValue(120,juce::sendNotificationSync);
     if (std::abs(engine->apvts.getRawParameterValue("bandLow")->load()-120.f)>1.f) return 84;
     bandLow->setValue(20,juce::sendNotificationSync);
@@ -896,12 +909,18 @@ int main() {
     }
     auto* effectRow=dynamic_cast<ModeRow*>(modeButton->getParentComponent());
     auto* reservedGlitch=findButton(*editor,"GLITCH");
-    if (!effectRow || !reservedGlitch || reservedGlitch->isEnabled()) return 86;
+    if (!effectRow || !reservedGlitch || !reservedGlitch->isEnabled()) return 86;
     effectRow->selectEffect(0,false);
     effectRow->selectEffect(1,true);
     if (engine->apvts.getRawParameterValue("mode")->load()!=2.f ||
         !modeButton->getToggleState() || !findButton(*editor,"GATE")->getToggleState()) return 87;
+    effectRow->selectEffect(2,true);
+    if(engine->apvts.getRawParameterValue("mode")->load()!=2.f || !reservedGlitch->getToggleState() ||
+        engine->apvts.getRawParameterValue("nativeRack")->load()!=1.f) return 119;
+    effectRow->selectEffect(2,false);
+    if(engine->apvts.getRawParameterValue("legacyEnabled")->load()!=0.f || modeButton->getToggleState()) return 120;
     effectRow->selectEffect(0,false);
+    engine->apvts.getParameter("nativeRack")->setValueNotifyingHost(0.f);
     auto* gateButton = findButton(*editor, "GATE");
     auto* loopButton = findButton(*editor, "1/16");
     auto* syncButton = findButton(*editor, "SYNC ON");

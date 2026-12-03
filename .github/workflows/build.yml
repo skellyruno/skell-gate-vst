@@ -58,7 +58,7 @@ jobs:
         run: cmake -S . -B build -DJUCE_DIR="$GITHUB_WORKSPACE/JUCE" -DSKELLCORE_DIR="$GITHUB_WORKSPACE/SkellCoreSource" -DSKELL_BUILD_UI_SMOKE=ON
       - name: Compile Windows VST3 and UI smoke target
         shell: bash
-        run: cmake --build build --config Release --target SkellGlitch_VST3 SkellGlitchUISmoke --parallel 3
+        run: cmake --build build --config Release --target SkellGlitch_VST3 SkellGlitchUISmoke SkellGlitchNativeHost --parallel 3
       - name: Compile Windows DSP test executable
         shell: bash
         run: cmake --build build --config Release --target skell_dsp_tests --parallel 2
@@ -72,6 +72,13 @@ jobs:
           if (-not $binary) { throw "UI smoke executable not found" }
           & $binary.FullName
           if ($LASTEXITCODE -ne 0) { throw "UI smoke validation failed (exit $LASTEXITCODE)" }
+      - name: Test merged native processor PDC, bypass, automation and state
+        shell: pwsh
+        run: |
+          $binary = Get-ChildItem build -Recurse -Filter SkellGlitchNativeHost.exe | Select-Object -First 1
+          if (-not $binary) { throw "Native processor test executable not found" }
+          & $binary.FullName
+          if ($LASTEXITCODE -ne 0) { throw "Native processor validation failed (exit $LASTEXITCODE)" }
       - name: Stage and verify the exact Windows VST3 package
         shell: pwsh
         run: |
@@ -85,6 +92,10 @@ jobs:
           $package = Join-Path $env:GITHUB_WORKSPACE 'release-package'
           New-Item -ItemType Directory -Force -Path $package | Out-Null
           Copy-Item -LiteralPath $bundle -Destination $package -Recurse
+          $licenses = Join-Path $package 'SkellGlitch.vst3/Contents/Resources/NativeLicenses'
+          New-Item -ItemType Directory -Force -Path $licenses | Out-Null
+          Copy-Item -LiteralPath 'dsp/native/beat/LICENSE-AGPL-3.0.txt' -Destination $licenses
+          Copy-Item -LiteralPath 'dsp/native/PROVENANCE.md' -Destination $licenses
           $manifest = Join-Path $package 'release-manifest.json'
           $sourceSha = $env:GITHUB_SHA
           if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {

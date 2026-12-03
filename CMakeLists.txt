@@ -68,7 +68,14 @@ target_sources(SkellGlitch PRIVATE
     ui/PresetBar.h ui/PresetBar.cpp
     dsp/TempoClock.h dsp/SliceCapture.h dsp/Reverser.h
     dsp/GateSequencer.h dsp/GateShaper.h dsp/BandSplitter.h
-    dsp/Crossfader.h dsp/TriggerRouter.h dsp/GlitchRandomizer.h)
+    dsp/Crossfader.h dsp/TriggerRouter.h dsp/GlitchRandomizer.h
+    dsp/native/NativeRack.h dsp/native/beat/core/GrossBeat.cpp
+    dsp/native/beat/core/FlCurve.cpp dsp/native/filter/LovePhilter.cpp)
+if(MSVC)
+    set_source_files_properties(dsp/native/beat/core/GrossBeat.cpp dsp/native/filter/LovePhilter.cpp PROPERTIES COMPILE_OPTIONS "/fp:precise")
+else()
+    set_source_files_properties(dsp/native/beat/core/GrossBeat.cpp dsp/native/filter/LovePhilter.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
 
 target_compile_definitions(SkellGlitch PRIVATE
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
@@ -94,4 +101,10 @@ if(SKELL_BUILD_UI_SMOKE)
     target_include_directories(SkellGlitchUISmoke PRIVATE
         "$<TARGET_PROPERTY:SkellGlitch,INCLUDE_DIRECTORIES>")
     target_compile_definitions(SkellGlitchUISmoke PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    juce_add_console_app(SkellGlitchNativeHost PRODUCT_NAME "Skell Glitch Native Host Tests")
+    target_sources(SkellGlitchNativeHost PRIVATE tests/NativeHost.cpp)
+    target_link_libraries(SkellGlitchNativeHost PRIVATE SkellGlitch juce::juce_audio_utils juce::juce_gui_extra SkellCore::UI)
+    target_include_directories(SkellGlitchNativeHost PRIVATE "$<TARGET_PROPERTY:SkellGlitch,INCLUDE_DIRECTORIES>")
+    target_compile_definitions(SkellGlitchNativeHost PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+
 endif()

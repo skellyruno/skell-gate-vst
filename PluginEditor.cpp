@@ -289,10 +289,26 @@ public:
             slider->updateText();
             filters.push_back(std::move(slider));
         }
+        nativePage.setName("SETTINGS_NATIVE"); nativePage.setButtonText("NATIVE DSP");
+        nativePage.onClick=[this] { nativeOpen=!nativeOpen; updatePage(); };
+        addAndMakeVisible(nativePage);
+        nativeSwitch.setName("NATIVE_RACK_SWITCH"); nativeSwitch.setButtonText("NATIVE RACK  /  +47 SAMPLES");
+        nativeSwitch.setClickingTogglesState(true); addAndMakeVisible(nativeSwitch);
+        nativeAttach=std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(p.apvts,"nativeRack",nativeSwitch);
+        for(auto id:{"glitchMix","nativeFilterMix","nativeCutoff","nativeResonance"}) {
+            auto slider=std::make_unique<juce::Slider>();
+            slider->setName(juce::String(id).toUpperCase());
+            slider->setSliderStyle(juce::Slider::LinearHorizontal);
+            slider->setTextBoxStyle(juce::Slider::TextBoxRight,false,54,22);
+            addAndMakeVisible(*slider);
+            nativeSlidersAttach.push_back(std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts,id,*slider));
+            slider->setNumDecimalPlacesToDisplay(0); slider->updateText();
+            nativeSliders.push_back(std::move(slider));
+        }
         advanced.setName("SETTINGS_ADVANCED");
         advanced.setClickingTogglesState(true);
         advanced.setButtonText("ADVANCED");
-        advanced.onClick=[this] { updatePage(); };
+        advanced.onClick=[this] { nativeOpen=false; updatePage(); };
         addAndMakeVisible(advanced);
         updatePage();
     }
@@ -302,15 +318,21 @@ public:
     }
     void updatePage() {
         syncProjectOptions();
-        const bool detail=advanced.getToggleState();
+        const bool detail=!nativeOpen&&advanced.getToggleState();
         advanced.setButtonText(detail?"QUICK":"ADVANCED");
         if (getWidth()>0) setSize(getWidth(),detail?602:386);
+        advanced.setVisible(!nativeOpen);
+        nativePage.setButtonText(nativeOpen?"BACK":"NATIVE DSP");
+        nativePage.setVisible(!detail);
+        nativeSwitch.setVisible(nativeOpen);
+        for(auto& slider:nativeSliders) slider->setVisible(nativeOpen);
+        size.setVisible(!nativeOpen);
         for (auto& s : sliders) s->setVisible(detail);
-        for (size_t i=0;i<combos.size();++i) combos[i]->setVisible(detail || i>=3);
+        for (size_t i=0;i<combos.size();++i) combos[i]->setVisible(!nativeOpen&&(detail || i>=3));
         for (auto& t : toggles) t->setVisible(detail);
         for (auto* b : {&manualCopy,&jitter,&randomSeed}) b->setVisible(detail);
         trigger.setVisible(detail);
-        for (auto& f : filters) f->setVisible(!detail);
+        for (auto& f : filters) f->setVisible(!detail&&!nativeOpen);
         resized();
         repaint();
     }
@@ -327,6 +349,13 @@ public:
         g.drawText("SETTINGS", 16, 12, getWidth()-150, 25, juce::Justification::centredLeft);
         g.setColour(skell::theme::colour(skell::theme::gray));
         g.setFont(skell::theme::regular(12));
+        if(nativeOpen) {
+            g.drawText("NATIVE EFFECTS",18,49,260,20,juce::Justification::centredLeft);
+            const char* names[]={"SKELL BEAT (%)","FILTER MIX (%)","CUTOFF","RESONANCE"};
+            for(int i=0;i<4;++i) g.drawText(names[i],18,132+40*i,112,24,juce::Justification::centredLeft);
+            g.drawFittedText("1x filter, bounded resonance. Rack adds 47 samples of compensated latency.",16,298,getWidth()-32,28,juce::Justification::centredLeft,2,.85f);
+            return;
+        }
         if (!advanced.getToggleState()) {
             g.drawText("QUICK SETTINGS",18,49,260,20,juce::Justification::centredLeft);
             g.drawText("REVERSE STYLE",18,82,128,24,juce::Justification::centredLeft);
@@ -336,7 +365,7 @@ public:
             g.drawText("WINDOW SIZE",18,284,128,24,juce::Justification::centredLeft);
             g.setColour(skell::theme::colour(skell::theme::bone));
             g.drawFittedText("Only frequencies between the cuts receive the effect.",16,251,getWidth()-32,28,juce::Justification::centredLeft,2,.85f);
-            g.drawFittedText("Advanced: timing, trigger and detailed controls.",16,335,getWidth()-32,40,juce::Justification::centredLeft,2,.85f);
+
             return;
         }
         g.drawText("EFFECT CONTROLS",18,45,250,14,juce::Justification::centredLeft);
@@ -353,6 +382,13 @@ public:
     void resized() override {
         close.setBounds(getWidth() - 40, 10, 26, 28);
         advanced.setBounds(close.getX()-94,10,86,28);
+        nativePage.setBounds(16,340,getWidth()-32,29);
+        if(nativeOpen) {
+            nativeSwitch.setBounds(16,82,getWidth()-32,30);
+            for(size_t i=0;i<nativeSliders.size();++i)
+                nativeSliders[i]->setBounds(132,132+40*static_cast<int>(i),getWidth()-148,25);
+            return;
+        }
         if (!advanced.getToggleState()) {
             if (combos.size()>=5) {
                 combos[3]->setBounds(132,82,getWidth()-148,26);
@@ -387,7 +423,11 @@ private:
     }
     SkellGlitchAudioProcessor& processor;
     std::function<void(int)> resizeEditor;
-    juce::TextButton close{"✕"}, manualCopy, jitter, randomSeed, advanced;
+    juce::TextButton close{"✕"}, manualCopy, jitter, randomSeed, advanced, nativePage, nativeSwitch;
+    bool nativeOpen=false;
+    std::vector<std::unique_ptr<juce::Slider>> nativeSliders;
+    std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> nativeSlidersAttach;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> nativeAttach;
     std::vector<std::unique_ptr<juce::Slider>> filters;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> filterAttachments;
     MomentaryButton trigger;
@@ -511,10 +551,12 @@ SkellGlitchAudioProcessorEditor::SkellGlitchAudioProcessorEditor(SkellGlitchAudi
     setResizeLimits(480, 360, 1200, 900);
     getConstrainer()->setFixedAspectRatio(4.0 / 3.0);
     applyWindowSize(p.getSavedSize());
+    processor.editorAttached.store(true,std::memory_order_release);
     timerCallback(); // Show Power/Default guidance before the first screenshot.
     startTimerHz(30);
 }
 SkellGlitchAudioProcessorEditor::~SkellGlitchAudioProcessorEditor() {
+    processor.editorAttached.store(false,std::memory_order_release);
     stopTimer();
     setLookAndFeel(nullptr);
     // JUCE removes children automatically; this instance owns the widgets and settings.
@@ -555,16 +597,26 @@ void SkellGlitchAudioProcessorEditor::timerCallback() {
     }
     lastPulseIntensity = pulse;
     const int activeMode = static_cast<int>(processor.apvts.getRawParameterValue("mode")->load());
-    if (powerOn != lastPower || activeMode != lastMode) {
+    const bool legacy=processor.apvts.getRawParameterValue("legacyEnabled")->load()>=.5f;
+    const bool rack=processor.apvts.getRawParameterValue("nativeRack")->load()>=.5f;
+    const bool glitch=rack&&processor.apvts.getRawParameterValue("glitchMix")->load()>0.f;
+    const bool filter=rack&&processor.apvts.getRawParameterValue("nativeFilterMix")->load()>0.f;
+    const int mask=(legacy?(activeMode==2?3:1<<activeMode):0)|(glitch?4:0)|(filter?8:0);
+    if (powerOn != lastPower || mask != lastMode) {
         lastPower = powerOn;
-        lastMode = activeMode;
+        lastMode = mask;
         // Hardware-style bypass: dim the processing surface, not the
         // power/header controls. Keep controls editable while bypassed.
         for (juce::Component* c : std::array<juce::Component*,10>{&loops,&waveform,&gate,&modes,&fadeIn,&fadeOut,&smooth,&mix,&previousPattern,&nextPattern})
             c->setAlpha(powerOn?1.f:.38f);
         for (auto& value : knobValues) value.setAlpha(powerOn?1.f:.50f);
         waveform.repaint();
-        const juce::String modeText = activeMode==0?"REVERSE":activeMode==1?"GATE":"REVERSE + GATE";
+        juce::StringArray effects;
+        if(mask&1) effects.add("REVERSE");
+        if(mask&2) effects.add("GATE");
+        if(mask&4) effects.add("GLITCH");
+        if(mask&8) effects.add("FILTER");
+        const auto modeText=effects.isEmpty()?juce::String("DRY"):effects.joinIntoString(" + ");
         startStatus.setText(powerOn ? "ACTIVE  /  "+modeText+"  /  READY"
                                     : "BYPASSED  /  PRESS POWER TO START",
                             juce::dontSendNotification);
