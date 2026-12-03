@@ -55,7 +55,7 @@ public:
                 grit ^= grit << 13; grit ^= grit >> 17; grit ^= grit << 5;
                 return grit;
             };
-            for (int i=0;i<340;++i) {
+            for (int i=0;i<120;++i) {
                 const float x=14.f + static_cast<float>(step()%920u);
                 const float y=85.f + static_cast<float>(step()%604u);
                 const float length=4.f+static_cast<float>(step()%76u);
@@ -63,7 +63,7 @@ public:
                 const bool metallic=(step()%7u)<2u;
                 g.setColour((metallic ? juce::Colour(0xff8ba28c)
                                       : juce::Colours::black)
-                                      .withAlpha(metallic ? .055f : .105f));
+                                      .withAlpha(metallic ? .032f : .060f));
                 g.drawLine(x,y,std::min(943.f,x+length),y+slope,metallic?.52f:.7f);
             }
             // Exposed steel is concentrated on the outer edges and corners,
@@ -80,7 +80,7 @@ public:
             // Edge wear is directional, with occasional exposed brushed
             // metal. This is a small, deterministic paint-only detail rather
             // than a moving/noisy shader over the interactive controls.
-            for (int i = 0; i < 115; ++i) {
+            for (int i = 0; i < 42; ++i) {
                 const bool right = (step() & 1u) != 0;
                 const float x = right ? 782.f + float(step() % 146u)
                                       : 25.f + float(step() % 151u);
@@ -88,24 +88,25 @@ public:
                 const float len = 8.f + float(step() % 39u);
                 const float dy = -3.f - float(step() % 13u);
                 const auto metal = juce::Colour(0xff769d78);
-                g.setColour(metal.withAlpha(.075f + float(step() % 4u)*.022f));
+                g.setColour(metal.withAlpha(.035f + float(step() % 4u)*.011f));
                 g.drawLine(x,y,std::min(948.f,x+len),y+dy,.55f);
             }
-            for (int i = 0; i < 65; ++i) {
+            for (int i = 0; i < 24; ++i) {
                 const float x = 140.f + float(step() % 680u);
                 const float y = 677.f + float(step() % 23u);
                 const float len = 8.f + float(step() % 62u);
                 g.setColour(juce::Colour(0xff91aa88)
-                    .withAlpha(.075f + float(step()%3u)*.025f));
+                    .withAlpha(.035f + float(step()%3u)*.013f));
                 g.drawLine(x,y,std::min(943.f,x+len),y-2.0f,.7f);
             }
-            const auto neonLight=colour(neon);
-            g.setGradientFill(juce::ColourGradient(
-                neonLight.withAlpha(.18f),480.f,699.f,
-                neonLight.withAlpha(0.f),480.f,660.f,false));
-            g.fillRoundedRectangle(351.f,700.f,258.f,3.1f,1.5f);
-            g.setColour(neonLight.withAlpha(.42f));
-            g.drawLine(390.f,699.f,570.f,699.f,1.25f);
+            // Engraved status lane, subtle seam and restrained accent.
+            const juce::Rectangle<float> status(240.f,650.f,480.f,32.f);
+            g.setColour(juce::Colour(0xff0b100d));
+            g.fillRoundedRectangle(status,6.f);
+            g.setColour(colour(border).withAlpha(.40f));
+            g.drawRoundedRectangle(status.reduced(.5f),6.f,.75f);
+            g.setColour(colour(neon).withAlpha(.24f));
+            g.drawLine(408.f,699.f,552.f,699.f,.8f);
             // Small, flush six-sided socket fasteners. The old bright X
             // heads overlapped the loop buttons, so mount these below the
             // loop section and in the free lower chassis margins.
@@ -303,6 +304,12 @@ public:
     }
     void paint(juce::Graphics& g) override {
         skell::theme::roundTile(g, getLocalBounds().toFloat().reduced(1.f), 13);
+        const auto inset=getLocalBounds().toFloat().reduced(6.f);
+        g.setColour(skell::theme::colour(skell::theme::background).withAlpha(.42f));
+        g.fillRoundedRectangle(inset.withTrimmedTop(36.f),8.f);
+        g.setColour(skell::theme::colour(skell::theme::border).withAlpha(.46f));
+        g.drawRoundedRectangle(inset.withTrimmedTop(36.f),8.f,.8f);
+        g.drawLine(16.f,43.f,float(getWidth()-16),43.f,.8f);
         g.setColour(skell::theme::colour(skell::theme::neon));
         g.setFont(skell::theme::display(19));
         g.drawText("SETTINGS", 16, 12, getWidth()-150, 25, juce::Justification::centredLeft);
@@ -425,7 +432,7 @@ SkellGlitchAudioProcessorEditor::SkellGlitchAudioProcessorEditor(SkellGlitchAudi
     mix.setBounds(skell::theme::mixDial);
     startStatus.setName("LIVE_START_STATUS");
     startStatus.setJustificationType(juce::Justification::centred);
-    startStatus.setFont(skell::theme::mono(14.0f));
+    startStatus.setFont(skell::theme::mono(13.0f));
     startStatus.setColour(juce::Label::textColourId,skell::theme::colour(skell::theme::bone));
     startStatus.setBounds(240, 650, 480, 32);
     startStatus.setInterceptsMouseClicks(false,false);
@@ -543,7 +550,7 @@ void SkellGlitchAudioProcessorEditor::timerCallback() {
         for (auto& value : knobValues) value.setAlpha(powerOn?1.f:.50f);
         waveform.repaint();
         const juce::String modeText = activeMode==0?"REVERSE":activeMode==1?"GATE":"REVERSE + GATE";
-        startStatus.setText(powerOn ? "ACTIVE  /  "+modeText+"  /  PLAY AUDIO"
+        startStatus.setText(powerOn ? "ACTIVE  /  "+modeText+"  /  READY"
                                     : "BYPASSED  /  PRESS POWER TO START",
                             juce::dontSendNotification);
         startStatus.setColour(juce::Label::textColourId,

@@ -4,7 +4,7 @@
 #include <cmath>
 WaveDisplay::WaveDisplay(SkellGlitchAudioProcessor& p) : processor(p) {
     setName("LIVE_WAVE_DISPLAY");
-    startTimerHz(30);
+    startTimerHz(45);
     setMouseCursor(juce::MouseCursor::CrosshairCursor);
     setTooltip("Waveform: drag to paint steps; Alt+click cycles the step state; scroll to zoom");
 }
@@ -40,10 +40,15 @@ void WaveDisplay::paint(juce::Graphics& g) {
         g.fillRoundedRectangle(bounds.reduced(3.f),16.f);
         const auto glass=inside.reduced(2.2f);
         g.setGradientFill(juce::ColourGradient(
-            juce::Colour(0xff07160b),glass.getCentreX(),glass.getY(),
-            juce::Colour(0xff102817),glass.getCentreX(),glass.getBottom(),false));
+            juce::Colour(0xff07100b),glass.getCentreX(),glass.getY(),
+            juce::Colour(0xff0c1d13),glass.getCentreX(),glass.getBottom(),false));
         g.fillRoundedRectangle(glass,12.f);
-        g.setColour(colour(neon).withAlpha(.70f));
+        // Shallow upper glass reflection, confined to the bezel interior.
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xffb3c8b6).withAlpha(.065f),
+            glass.getCentreX(),glass.getY()+2.f,juce::Colours::transparentBlack,
+            glass.getCentreX(),glass.getY()+62.f,false));
+        g.fillRoundedRectangle(glass.reduced(2.f),10.f);
+        g.setColour(colour(neon).withAlpha(.48f));
         g.drawRoundedRectangle(glass.reduced(.7f),12.f,1.2f);
         g.setColour(colour(neon).withAlpha(.07f));
         g.drawRoundedRectangle(glass.reduced(2.f),10.f,3.f);
@@ -75,10 +80,12 @@ void WaveDisplay::paint(juce::Graphics& g) {
     }
     for (int beat=1; beat<8; ++beat) {
         const float x=float(skell::theme::waveInset)+(getWidth()-2.f*skell::theme::waveInset)*beat/8.f;
-        g.setColour(black ? colour(neon).withAlpha(.075f)
+        g.setColour(black ? colour(neon).withAlpha(beat%2==0?.105f:.045f)
                           : colour(border).withAlpha(.60f));
         g.drawLine(x,31.f,x,getHeight()-24.f,.85f);
     }
+    g.setColour(colour(dim).withAlpha(.25f));
+    g.drawLine(float(waveInset),getHeight()*.5f,getWidth()-float(waveInset),getHeight()*.5f,.65f);
     const float phase=std::clamp(processor.displayPhase.load(std::memory_order_relaxed),0.f,1.f);
     const bool reverse=processor.displayReverse.load(std::memory_order_relaxed)!=0;
     const float playX=float(skell::theme::waveInset)+(getWidth()-2.f*skell::theme::waveInset)*(reverse?1.f-phase:phase);
@@ -94,11 +101,15 @@ void WaveDisplay::paint(juce::Graphics& g) {
             const float x=float(skell::theme::waveInset)+bar*(getWidth()-2.f*skell::theme::waveInset)/160.f;
             const float h=std::max(1.3f,amplitude*(getHeight()-70.f)*.5f);
             const bool played=reverse?x>=playX:x<=playX;
-            g.setColour(colour(played?neon:dim).withAlpha(played?.97f:.63f));
+            g.setColour(colour(played?neon:dim).withAlpha(played?.89f:.58f));
             g.fillRoundedRectangle(x,getHeight()*.50f-h,2.f,h*2.f,1.f);
+            if (played && h>4.f) {
+                g.setColour(colour(neon).brighter(.22f).withAlpha(.55f));
+                g.drawLine(x+.7f,getHeight()*.50f-h,x+.7f,getHeight()*.50f-h+std::min(h*.3f,3.f),.7f);
+            }
         }
-        g.setColour(colour(neon).withAlpha(.25f));
-        g.drawLine(playX,31.f,playX,getHeight()-23.f,5.f);
+        g.setColour(colour(neon).withAlpha(.16f));
+        g.drawLine(playX,31.f,playX,getHeight()-23.f,4.f);
         g.setColour(colour(neon));
         g.drawLine(playX,31.f,playX,getHeight()-23.f,2.f);
     } else {

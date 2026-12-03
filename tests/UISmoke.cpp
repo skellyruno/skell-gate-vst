@@ -570,13 +570,16 @@ int main() {
         const bool wasEnabled=button->isEnabled();
         for (const bool enabled : {false,true}) {
             button->setEnabled(enabled);
-            juce::Image glyph(juce::Image::ARGB,button->getWidth(),button->getHeight(),true);
+            // Use an opaque software target: Windows native image alpha
+            // can remain zero after Direct2D drawing on an ARGB surface.
+            juce::Image glyph(juce::Image::RGB,button->getWidth(),button->getHeight(),true,juce::SoftwareImageType{});
             juce::Graphics graphics(glyph);
+            graphics.fillAll(juce::Colours::black);
             button->getLookAndFeel().drawButtonText(graphics,*button,false,false);
             juce::Rectangle<int> ink;
             for (int y=0;y<glyph.getHeight();++y)
                 for (int x=0;x<glyph.getWidth();++x)
-                    if (glyph.getPixelAt(x,y).getAlpha()>32)
+                    if (glyph.getPixelAt(x,y).getBrightness()>.075f)
                         ink=ink.getUnion(juce::Rectangle<int>(x,y,1,1));
             if (ink.getWidth()<7 || ink.getWidth()>13 ||
                 ink.getHeight()<8 || ink.getHeight()>14 ||

@@ -68,13 +68,33 @@ void GateGrid::paint(juce::Graphics& g) {
         const float h = state == 2 ? 40.f : 36.f;
         g.setColour(juce::Colours::black.withAlpha(.26f));
         g.fillRoundedRectangle(x, y+3.f, w, h, 4.f);
-        g.setGradientFill(juce::ColourGradient(colour.brighter(.13f),
-              x+w*.5f,y,colour.darker(.20f),x+w*.5f,y+h,false));
+        juce::ColourGradient keyLight(colour.brighter(state==0?.08f:.12f),
+              x+w*.5f,y,colour.darker(state==0?.42f:.34f),x+w*.5f,y+h,false);
+        keyLight.addColour(.18,colour);
+        keyLight.addColour(.80,colour.darker(state==0?.24f:.17f));
+        g.setGradientFill(keyLight);
         g.fillRoundedRectangle(x,y,w,h,4.f);
+        g.setColour(juce::Colours::black.withAlpha(.25f));
+        g.drawLine(x+3.f,y+h-2.f,x+w-3.f,y+h-2.f,1.f);
         g.setColour(skell::theme::colour(skell::theme::border).withAlpha(.88f));
         g.drawRoundedRectangle(x+.45f,y+.45f,w-.9f,h-.9f,4.f,1.f);
-        g.setColour(juce::Colours::white.withAlpha(.40f));
+        g.setColour(juce::Colours::white.withAlpha(state==0?.12f:.32f));
         g.drawLine(x+4.f,y+2.f,x+w-4.f,y+2.f,.75f);
+        // State cues remain distinguishable without relying on hue alone.
+        if (w>10.f && state>=2) {
+            const float cx=x+w*.5f;
+            g.setColour(juce::Colour(0xff142019).withAlpha(.86f));
+            juce::Path mark;
+            if (state==2) {
+                mark.addTriangle(cx,9.f,cx-3.5f,15.f,cx+3.5f,15.f);
+                g.fillPath(mark);
+            } else {
+                mark.startNewSubPath(cx+3.f,10.f);
+                mark.lineTo(cx-3.f,13.f);
+                mark.lineTo(cx+3.f,16.f);
+                g.strokePath(mark,juce::PathStrokeType(1.35f));
+            }
+        }
         if (i == active && playing) {
             g.setColour(skell::theme::colour(skell::theme::neon).withAlpha(.18f+.17f*glow));
             g.drawRoundedRectangle(x-.9f, 0.f, w+1.8f, 41.f, 4.4f, 3.0f);

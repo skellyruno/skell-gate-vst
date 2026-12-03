@@ -132,11 +132,11 @@ void SkellGlyphButton::paintButton(juce::Graphics& g, bool hover, bool down) {
             : skell::theme::colour(skell::theme::dim).darker(.35f);
         if (active) {
             // Switch ON: green illuminated metal barrel and unmistakable
-            // power glyph; OFF: dark barrel, warm red status LED.
-            g.setColour(neon.withAlpha(.20f));
+            // power glyph; OFF: dark barrel with a dim glyph.
+            g.setColour(neon.withAlpha(.09f));
             g.fillEllipse(ellipse(radius - 4.f));
-            g.setColour(neon.withAlpha(.17f));
-            g.drawEllipse(ellipse(radius - 2.6f),1.8f);
+            g.setColour(neon.withAlpha(.095f));
+            g.drawEllipse(ellipse(radius - 2.6f),1.3f);
         }
         juce::Path powerArc;
         powerArc.addCentredArc(c.x,c.y+1.f,9.f,9.f,0.f,.68f,
@@ -146,11 +146,11 @@ void SkellGlyphButton::paintButton(juce::Graphics& g, bool hover, bool down) {
         g.setColour(juce::Colours::black.withAlpha(.49f));
         g.strokePath(powerArc,juce::PathStrokeType(5.f));
         g.drawLine(c.x+1.3f,c.y-11.8f,c.x+1.3f,c.y+.5f,4.5f);
-        g.setColour(active ? neon.brighter(.35f) : skell::theme::colour(skell::theme::gray).darker(.36f));
+        g.setColour(active ? neon.brighter(.16f) : skell::theme::colour(skell::theme::gray).darker(.36f));
         g.strokePath(powerArc,thick);
         g.drawLine(c.x,c.y-11.f,c.x,c.y+.5f,3.5f);
         if (active) {
-            g.setColour(juce::Colour(0xffe9ffde).withAlpha(.74f));
+            g.setColour(juce::Colour(0xffe9ffde).withAlpha(.46f));
             g.strokePath(powerArc,juce::PathStrokeType(.95f));
             g.drawLine(c.x-.8f,c.y-10.1f,c.x-.8f,c.y-1.f,1.f);
         }
