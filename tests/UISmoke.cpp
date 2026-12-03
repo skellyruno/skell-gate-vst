@@ -309,7 +309,17 @@ int main() {
     std::sort(renderMs.begin(),renderMs.end());
     std::cout << "UI_PAINT: display only, 240 warm frames, median_ms=" << renderMs[120]
               << " p95_ms=" << renderMs[227] << " max_ms=" << renderMs.back() << "\n";
+    engine->releaseResources();
+    if (engine->displayTransport.load()!=0 || engine->displayReverse.load()!=0) {
+        std::cerr << "UI_SIGNAL: released transport still appears active\n";
+        return 104;
+    }
     engine->prepareToPlay(48000.0,512);
+    if (engine->displayTransport.load()!=0 || engine->displayReverse.load()!=0 ||
+        std::any_of(engine->waveform.begin(),engine->waveform.end(),[](const auto& peak) { return std::abs(peak.load())>0.f; })) {
+        std::cerr << "UI_SIGNAL: discarded capture still appears on reset editor\n";
+        return 105;
+    }
     // The actual UI callbacks must write automatable host parameters.
     std::function<juce::TextButton*(juce::Component&, const juce::String&)> findButton;
     findButton = [&](juce::Component& root, const juce::String& text) -> juce::TextButton* {

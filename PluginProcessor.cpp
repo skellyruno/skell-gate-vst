@@ -105,6 +105,13 @@ void SkellGlitchAudioProcessor::prepareToPlay(double sr, int) {
     clock.prepare(currentSampleRate);
     const int maximum = static_cast<int>(std::ceil(currentSampleRate * maxHoldSeconds));
     capture.prepare(getMainBusNumInputChannels(), maximum);
+    // The captured slice was discarded. Do not leave its old signal or
+    // playing indicator on an open editor after a host reconfiguration.
+    for (auto& bin : waveform) bin.store(0.f,std::memory_order_relaxed);
+    displayTransport.store(0,std::memory_order_relaxed);
+    displayReverse.store(0,std::memory_order_relaxed);
+    displayStep.store(0,std::memory_order_relaxed);
+    displayPhase.store(0.f,std::memory_order_relaxed);
     splitter.prepare(currentSampleRate);
     triggers.prepare(currentSampleRate);
     for (auto& g : shapers) g.prepare(currentSampleRate);
@@ -141,7 +148,10 @@ void SkellGlitchAudioProcessor::prepareToPlay(double sr, int) {
     displayLatency.store(initialLatency, std::memory_order_relaxed);
     setLatencySamples(initialLatency);
 }
-void SkellGlitchAudioProcessor::releaseResources() {}
+void SkellGlitchAudioProcessor::releaseResources() {
+    displayTransport.store(0,std::memory_order_relaxed);
+    displayReverse.store(0,std::memory_order_relaxed);
+}
 void SkellGlitchAudioProcessor::requestLatencyRefresh() { triggerAsyncUpdate(); }
 void SkellGlitchAudioProcessor::handleAsyncUpdate() {
     const int latency = desiredLatency.load(std::memory_order_acquire);
