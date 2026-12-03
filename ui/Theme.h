@@ -103,9 +103,8 @@ inline void raised(juce::Graphics& g, juce::Rectangle<float> bounds, float radiu
         g.setColour(selected ? accent : edge.withAlpha(.64f));
         g.drawRoundedRectangle(bounds.reduced(.8f), radius, selected ? 1.7f : .85f);
         if (selected) {
-            // Breathes at a calm ~2 second cycle, using UI paint time only.
-            const float pulse = .65f + .35f * std::sin(
-                float(juce::Time::getMillisecondCounterHiRes() * .0031));
+            // Stable accent; no periodic full-button repaint.
+            constexpr float pulse = .80f;
             // Smooth, green perimeter illumination without underlines or
             // decorative strokes across the face.
             g.setColour(accent.withAlpha(.07f + .035f*pulse));

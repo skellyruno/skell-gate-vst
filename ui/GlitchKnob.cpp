@@ -7,4 +7,5 @@ GlitchKnob::GlitchKnob(const juce::String& label) : caption(label) {
                          juce::MathConstants<float>::pi * 2.76f, true);
     setMouseCursor(juce::MouseCursor::PointingHandCursor);
     setPopupDisplayEnabled(false, false, nullptr);
+    setBufferedToImage(true);
 }

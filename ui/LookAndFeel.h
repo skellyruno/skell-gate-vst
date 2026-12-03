@@ -18,4 +18,6 @@ public:
 private:
     // Actual SkellCore palette/appearance component, not a copied skin table.
     skellcore::ui::StudioLookAndFeel sharedSkin;
+    juce::Image metalCap;
+    const juce::Image& getMetalCap();
 };

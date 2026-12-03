@@ -48,13 +48,7 @@ void ModeRow::resized() {
 void ModeRow::paint(juce::Graphics&) {}
 void ModeRow::timerCallback() {
     const int mode = static_cast<int>(processor.apvts.getRawParameterValue("mode")->load());
-    if (mode == displayedMode) {
-        for (auto& button : modes)
-            if (button.getToggleState()) button.repaint();
-        if (sync.getToggleState()) sync.repaint();
-        if (freeze.getToggleState()) freeze.repaint();
-        return;
-    }
+    if (mode == displayedMode) return;
     displayedMode = mode;
     for (int i=0;i<2;++i) modes[static_cast<size_t>(i)].setToggleState(i==mode || mode==2,juce::dontSendNotification);
 }

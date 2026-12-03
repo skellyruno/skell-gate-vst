@@ -227,6 +227,89 @@ int main() {
         return 54;
     }
     std::cout << "PRESET: 28 factory programs, stable IDs and audible Default passed\n";
+    std::function<juce::Component*(juce::Component&, const juce::String&)> findNamed;
+    findNamed = [&](juce::Component& root, const juce::String& name) -> juce::Component* {
+        if (root.getName() == name) return &root;
+        for (int i = 0; i < root.getNumChildComponents(); ++i)
+            if (auto* match = findNamed(*root.getChildComponent(i), name)) return match;
+        return nullptr;
+    };
+    const auto waitForStatus=[&](juce::Label* label,const juce::String& expected) {
+        if (!label) return false;
+        // The offscreen test shares the message thread with software paint
+        // benchmarks. Use a bounded deadline rather than a single sleep.
+        for (int attempt=0;attempt<50;++attempt) {
+            juce::Timer::callPendingTimersSynchronously();
+            if (label->getText().contains(expected)) return true;
+            juce::Thread::sleep(5);
+        }
+        return false;
+    };
+    // Process a real varying-amplitude signal, not injected display pixels.
+    // Drive the native host transport interface with deterministic PPQ.
+    struct TestPlayHead final : juce::AudioPlayHead {
+        PositionInfo position;
+        juce::Optional<PositionInfo> getPosition() const override { return position; }
+    } signalPlayHead;
+    signalPlayHead.position.setBpm(120.0);
+    signalPlayHead.position.setIsPlaying(true);
+    engine->setPlayHead(&signalPlayHead);
+    for (int block=0;block<192;++block) {
+        signalPlayHead.position.setTimeInSamples(static_cast<juce::int64>(block)*512);
+        signalPlayHead.position.setPpqPosition(static_cast<double>(block)*512.0/24000.0);
+        for (int sample=0;sample<512;++sample) {
+            const double t=static_cast<double>(block*512+sample)/48000.0;
+            const double env=.07+.72*std::exp(-8.0*std::fmod(t,.125));
+            const float signal=static_cast<float>(env*(.58*std::sin(1382.30076758*t)+.22*std::sin(4310.26512072*t)));
+            audio.setSample(0,sample,signal); audio.setSample(1,sample,-signal);
+        }
+        engine->processBlock(audio,midi);
+    }
+    if (engine->displayTransport.load()!=1) return 102;
+    auto* signalStatus=dynamic_cast<juce::Label*>(findNamed(*editor,"LIVE_START_STATUS"));
+    if (!waitForStatus(signalStatus,"ACTIVE")) {
+        std::cerr << "UI_SIGNAL: active status not settled before capture\n";
+        return 103;
+    }
+    editor->setSize(960,720);
+    const auto signalFrame=editor->createComponentSnapshot(editor->getLocalBounds(),true);
+    engine->setPlayHead(nullptr);
+    {
+        juce::FileOutputStream stream(directory.getChildFile("Skell-Glitch-Signal-960x720.png"));
+        if (stream.failedToOpen() || !png.writeImageToStream(signalFrame,stream)) return 98;
+    }
+    // Warmed offscreen paint benchmark, not physical host CPU measurement.
+    std::vector<double> renderMs;
+    renderMs.reserve(120);
+    for (int frame=0;frame<120;++frame) {
+        const auto start=std::chrono::steady_clock::now();
+        const auto painted=editor->createComponentSnapshot(editor->getLocalBounds(),true);
+        if (!painted.isValid()) return 99;
+        renderMs.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count());
+    }
+    std::sort(renderMs.begin(),renderMs.end());
+    std::cout << "UI_PAINT: full 960x720, 120 warm frames, median_ms=" << renderMs[60]
+              << " p95_ms=" << renderMs[113] << " max_ms=" << renderMs.back() << "\n";
+    std::function<juce::Component*(juce::Component&)> findWave;
+    findWave=[&](juce::Component& root)->juce::Component* {
+        if (root.getName()=="LIVE_WAVE_DISPLAY") return &root;
+        for (int i=0;i<root.getNumChildComponents();++i)
+            if (auto* found=findWave(*root.getChildComponent(i))) return found;
+        return nullptr;
+    };
+    auto* waveForBench=findWave(*editor);
+    if (!waveForBench) return 100;
+    renderMs.clear();
+    for (int frame=0;frame<240;++frame) {
+        const auto start=std::chrono::steady_clock::now();
+        const auto painted=waveForBench->createComponentSnapshot(waveForBench->getLocalBounds(),true);
+        if (!painted.isValid()) return 101;
+        renderMs.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count());
+    }
+    std::sort(renderMs.begin(),renderMs.end());
+    std::cout << "UI_PAINT: display only, 240 warm frames, median_ms=" << renderMs[120]
+              << " p95_ms=" << renderMs[227] << " max_ms=" << renderMs.back() << "\n";
+    engine->prepareToPlay(48000.0,512);
     // The actual UI callbacks must write automatable host parameters.
     std::function<juce::TextButton*(juce::Component&, const juce::String&)> findButton;
     findButton = [&](juce::Component& root, const juce::String& text) -> juce::TextButton* {
@@ -238,13 +321,6 @@ int main() {
     };
     // The header must own the only visible preset strip; the lower section
     // must have no third action-button row after the redesign.
-    std::function<juce::Component*(juce::Component&, const juce::String&)> findNamed;
-    findNamed = [&](juce::Component& root, const juce::String& name) -> juce::Component* {
-        if (root.getName() == name) return &root;
-        for (int i = 0; i < root.getNumChildComponents(); ++i)
-            if (auto* match = findNamed(*root.getChildComponent(i), name)) return match;
-        return nullptr;
-    };
     // Simulate 90 seconds of UI ticks without sleeping or running the host.
     // The effect must be genuinely intermittent: several short bursts with
     // quiet time between them, never a constant flicker.
@@ -270,6 +346,9 @@ int main() {
         return 44;
     }
     editor->setSize(960,720);
+    visualHeader->setJitterOffset(0);
+    visualHeader->setGlitchBurst(0,0u);
+    visualSteps->setGlitchBurst(0,0u);
     const auto calm = editor->createComponentSnapshot(editor->getLocalBounds(),true);
     // The small version must live below "CH", not to the right of GLITCH.
     // Check visible engraved pixels and absence of the previous right-side mark.
@@ -305,10 +384,8 @@ int main() {
     offTestPower->setValueNotifyingHost(0.f);
     // Let the 30 Hz UI timer reflect host-side bypass before saving a
     // real OFF screenshot. This cannot be done inside the audio callback.
-    juce::Thread::sleep(45);
-    juce::Timer::callPendingTimersSynchronously();
     auto* offStatus=dynamic_cast<juce::Label*>(findNamed(*editor,"LIVE_START_STATUS"));
-    if (!offStatus || !offStatus->getText().contains("BYPASSED")) {
+    if (!waitForStatus(offStatus,"BYPASSED")) {
         std::cerr << "UI_POWER: bypass status not updated by UI timer\n";
         return 80;
     }
@@ -322,9 +399,7 @@ int main() {
                 ++redDotPixels;
         }
     offTestPower->setValueNotifyingHost(1.f);
-    juce::Thread::sleep(45);
-    juce::Timer::callPendingTimersSynchronously();
-    if (!offStatus->getText().contains("ACTIVE")) {
+    if (!waitForStatus(offStatus,"ACTIVE")) {
         std::cerr << "UI_POWER: active status not restored by UI timer\n";
         return 81;
     }
@@ -338,16 +413,20 @@ int main() {
         if (stream.failedToOpen() || !png.writeImageToStream(powerOff,stream))
             return 79;
     }
+    visualHeader->setJitterOffset(0);
+    visualHeader->setGlitchBurst(0,0u);
+    visualSteps->setGlitchBurst(0,0u);
+    const auto burstBaseline=editor->createComponentSnapshot(editor->getLocalBounds(),true);
     visualHeader->setGlitchBurst(3,0xac861b32u);
     visualSteps->setGlitchBurst(3,0xac861b32u);
     const auto disrupted = editor->createComponentSnapshot(editor->getLocalBounds(),true);
     int skullPixels=0, stepPixels=0;
     for (int y=3;y<58;++y)
         for(int x=10;x<62;++x)
-            if (calm.getPixelAt(x,y)!=disrupted.getPixelAt(x,y)) ++skullPixels;
+            if (burstBaseline.getPixelAt(x,y)!=disrupted.getPixelAt(x,y)) ++skullPixels;
     for (int y=visualSteps->getY();y<visualSteps->getY()+48;y+=2)
         for(int x=visualSteps->getX()+6;x<visualSteps->getRight()-3;x+=2)
-            if (calm.getPixelAt(x,y)!=disrupted.getPixelAt(x,y)) ++stepPixels;
+            if (burstBaseline.getPixelAt(x,y)!=disrupted.getPixelAt(x,y)) ++stepPixels;
     if (skullPixels<8 || stepPixels<8) {
         std::cerr << "UI_GLITCH: burst does not visibly affect the skull and green sequencer\n";
         return 45;
@@ -361,13 +440,16 @@ int main() {
     visualHeader->setGlitchBurst(0,0u);
     visualSteps->setGlitchBurst(0,0u);
     visualHeader->setTitleGlitchEnabled(false);
+    const auto titleOffBaseline=editor->createComponentSnapshot(editor->getLocalBounds(),true);
+    visualHeader->setJitterOffset(2);
     visualHeader->setGlitchBurst(3,0xac861b32u);
     const auto titleOff=editor->createComponentSnapshot(editor->getLocalBounds(),true);
     int titleChanges=0;
     for(int y=10;y<37;++y)
         for(int x=138;x<230;++x)
-            if(calm.getPixelAt(x,y)!=titleOff.getPixelAt(x,y)) ++titleChanges;
+            if(titleOffBaseline.getPixelAt(x,y)!=titleOff.getPixelAt(x,y)) ++titleChanges;
     visualHeader->setGlitchBurst(0,0u);
+    visualHeader->setJitterOffset(0);
     visualHeader->setTitleGlitchEnabled(true);
     if (titleChanges>2) {
         std::cerr << "UI_GLITCH: TITLE GLITCH off still moves title text\n";
@@ -931,10 +1013,8 @@ int main() {
     editor->setSize(960, 720);
     // This capture follows the aligned-latency bypass test; settle the
     // UI-only status timer so OFF glyph and BYPASSED guidance agree.
-    juce::Thread::sleep(45);
-    juce::Timer::callPendingTimersSynchronously();
     auto* skinStatus=dynamic_cast<juce::Label*>(findNamed(*editor,"LIVE_START_STATUS"));
-    if (!skinStatus || !skinStatus->getText().contains("BYPASSED")) {
+    if (!waitForStatus(skinStatus,"BYPASSED")) {
         std::cerr << "UI_POWER: alternate-theme bypass guidance stale\n";
         return 82;
     }

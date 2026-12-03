@@ -73,13 +73,49 @@ void SkellLookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& b, bo
         g.strokePath(arrow,juce::PathStrokeType(1.5f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
         return;
     }
-    g.setColour(b.getToggleState() && !skell::theme::matteBlack()
+    const auto ink=b.getToggleState() && !skell::theme::matteBlack()
                    ? juce::Colour(0xff121910)
-                   : skell::theme::colour(skell::theme::bone));
+                   : skell::theme::colour(skell::theme::bone);
+    g.setColour(ink.withAlpha(b.isEnabled()?1.f:.40f));
     const float h = static_cast<float>(b.getHeight());
     g.setFont(skell::theme::display(h >= 40.f ? 15.3f : h >= 29.f ? 12.7f : 11.f));
     g.drawFittedText(b.getButtonText(), b.getLocalBounds().reduced(3,2),
                      juce::Justification::centred, 1, .75f);
+}
+// Procedural, deterministic dark anodised aluminium. Render one material
+// at 3x the design cap resolution and reuse it across all four controls.
+// The shallow convex normal, directional softbox and circular brushing
+// are material detail only; the pointer and value track remain vector UI.
+const juce::Image& SkellLookAndFeel::getMetalCap() {
+    if (metalCap.isValid()) return metalCap;
+    constexpr int resolution=288;
+    metalCap=juce::Image(juce::Image::ARGB,resolution,resolution,true,juce::SoftwareImageType{});
+    juce::Image::BitmapData pixels(metalCap,juce::Image::BitmapData::writeOnly);
+    for (int py=0;py<resolution;++py) for (int px=0;px<resolution;++px) {
+        const float x=2.f*(static_cast<float>(px)+.5f)/resolution-1.f;
+        const float y=2.f*(static_cast<float>(py)+.5f)/resolution-1.f;
+        const float r=std::hypot(x,y);
+        if (r>1.f) continue;
+        const float z=std::sqrt(std::max(0.f,1.f-.35f*r*r));
+        const float normalX=.591608f*x, normalY=.591608f*y;
+        const float nDotL=std::max(0.f,-.38f*normalX-.52f*normalY+.7655f*z);
+        // Broad reflection and a narrower, angled softbox streak.
+        const float u=.78f*x+.625f*y+.43f;
+        const float v=-.625f*x+.78f*y;
+        const float softbox=std::exp(-u*u*8.5f-v*v*.72f);
+        const float rim=std::exp(-std::pow((r-.975f)*32.f,2.f));
+        const float edgeLight=std::max(0.f,-.55f*x-.83f*y);
+        // Subtle concentric microgrooves and aperiodic machining variation.
+        const float theta=std::atan2(y,x);
+        const float brush=(std::sin(r*195.f+.45f*std::sin(theta*5.f))*1.95f
+                         +std::sin(r*83.f+std::sin(theta*3.f))*.92f);
+        const float brightness=22.f+31.f*nDotL+29.f*softbox
+                             +rim*(9.f+26.f*edgeLight)+brush;
+        const auto byte=[](float f) { return static_cast<juce::uint8>(std::clamp(juce::roundToInt(f),0,255)); };
+        const auto alpha=byte(std::clamp((1.f-r)*resolution*.5f,0.f,1.f)*255.f);
+        pixels.setPixelColour(px,py,juce::Colour(byte(brightness*.89f),byte(brightness),byte(brightness*.93f),alpha));
+    }
+    return metalCap;
 }
 void SkellLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int w, int h,
                                        float pos, float start, float end, juce::Slider& slider) {
@@ -213,50 +249,14 @@ void SkellLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int w, 
     // highlights define the bevel; the broad face remains deep graphite.
     g.setColour(darkSkin ? juce::Colour(0xff65756a) : bronze.brighter(.32f));
     g.fillEllipse(ellipse(cap));
-    juce::ColourGradient metal(
-        darkSkin ? juce::Colour(0xff788b7c) : bronze.brighter(.48f),
-        c.x-cap*.77f,c.y-cap*.86f,
-        darkSkin ? juce::Colour(0xff141c17) : bronze.darker(.14f),
-        c.x+cap*.74f,c.y+cap*.94f,false);
     if (darkSkin) {
-        metal.addColour(.22,juce::Colour(0xff56665b));
-        metal.addColour(.50,juce::Colour(0xff303c34));
-        metal.addColour(.76,juce::Colour(0xff242e28));
-        metal.addColour(.90,juce::Colour(0xff3c4a40));
-    }
-    g.setGradientFill(metal);
-    g.fillEllipse(ellipse(cap-.8f));
-    if (darkSkin) {
-        // Concentric machining is subtle enough to preserve a clean value
-        // readout, but gives the steel cap real radial material complexity.
-        for (int groove=0;groove<25;++groove) {
-            const float r=cap-3.f-float(groove)*1.15f;
-            if (r <= 9.f) break;
-            g.setColour((groove%2 ? juce::Colours::black : juce::Colours::white)
-                         .withAlpha(groove%2 ? .042f : .033f));
-            g.drawEllipse(ellipse(r),.38f);
-        }
-        // Tiny upper-left specular sweep, not a broad gray fog over the dial.
-        g.setColour(juce::Colours::white.withAlpha(.23f));
-        juce::Path highlight;
-        highlight.addCentredArc(c.x,c.y,cap-1.7f,cap-1.7f,0.f,
-             juce::MathConstants<float>::pi*1.04f,
-             juce::MathConstants<float>::pi*1.75f,true);
-        g.strokePath(highlight,juce::PathStrokeType(1.7f));
-        // Soft reflected light rather than a hard oval painted on the cap.
-        juce::ColourGradient reflection(juce::Colours::white.withAlpha(.10f),
-            c.x-cap*.28f,c.y-cap*.63f,juce::Colours::white.withAlpha(0.f),
-            c.x+cap*.20f,c.y-cap*.19f,true);
-        g.setGradientFill(reflection);
-        g.fillEllipse(ellipse(cap-4.f));
-        // Brushed steel light-play is confined to the center cap. The few
-        // near-invisible strokes add texture without dulling the value arc.
-        g.setColour(juce::Colour(0xfff0f8e9).withAlpha(.045f));
-        for (int mark=0;mark<6;++mark) {
-            const float yy=c.y-cap*.37f+float(mark)*cap*.14f;
-            const float xx=c.x-cap*.47f+float(mark%3)*1.25f;
-            g.drawLine(xx,yy,xx+cap*.46f,yy+.25f,.42f);
-        }
+        g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+        g.drawImage(getMetalCap(),ellipse(cap-.8f));
+    } else {
+        g.setGradientFill(juce::ColourGradient(bronze.brighter(.48f),
+            c.x-cap*.77f,c.y-cap*.86f,bronze.darker(.14f),
+            c.x+cap*.74f,c.y+cap*.94f,false));
+        g.fillEllipse(ellipse(cap-.8f));
     }
     g.setColour(juce::Colours::white.withAlpha(skell::theme::ivory() ? .59f : .21f));
     g.drawEllipse(ellipse(cap-2.0f),1.12f);

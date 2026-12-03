@@ -194,7 +194,7 @@ void TopBar::paint(juce::Graphics& g) {
     g.drawLine(0.f,55.8f,static_cast<float>(getWidth()),55.8f,.7f);
     {
         juce::Graphics::ScopedSaveState saved(g);
-        g.addTransform(juce::AffineTransform::translation(static_cast<float>(jitterOffset),0.f));
+        g.addTransform(juce::AffineTransform::translation(titleGlitchEnabled?static_cast<float>(jitterOffset):0.f,0.f));
         // A single uppercase word. A compact secondary line carries the
         // vintage front-panel slogan; version is engraved alongside the name.
         g.setFont(skell::theme::display(25.5f));

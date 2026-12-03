@@ -164,8 +164,15 @@ public:
         // Captions follow the actual rotary bounds, including future moves.
         g.setFont(display(15.f));
         const auto caption = [&](const juce::String& label, juce::Rectangle<int> dial) {
+            g.setColour(colour(gray));
             g.drawText(label, dial.getCentreX()-50, dial.getBottom()+3,
                        100, 23, juce::Justification::centred);
+            const juce::Rectangle<float> valueSeat(static_cast<float>(dial.getCentreX()-42),
+                static_cast<float>(dial.getBottom()+29),84.f,20.f);
+            g.setColour(colour(tile).darker(.34f));
+            g.fillRoundedRectangle(valueSeat,4.f);
+            g.setColour(colour(border).withAlpha(.38f));
+            g.drawRoundedRectangle(valueSeat.reduced(.5f),4.f,.7f);
         };
         caption("FADE IN", fadeInDial);
         caption("FADE OUT", fadeOutDial);
@@ -464,6 +471,9 @@ SkellGlitchAudioProcessorEditor::SkellGlitchAudioProcessorEditor(SkellGlitchAudi
     top.sync.setClickingTogglesState(true); top.power.setClickingTogglesState(true);
     syncAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(p.apvts, "sync", top.sync);
     powerAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(p.apvts, "power", top.power);
+    // Native parameter attachment writes first; mirror the new state on
+    // the same UI click instead of waiting for the next status timer.
+    top.power.onClick=[this] { timerCallback(); };
     settings = std::make_unique<SettingsPanel>(p, [this](int size) { applyWindowSize(size); });
     canvas.addAndMakeVisible(*settings);
     settings->setBounds(600, 73, 332, 386);
