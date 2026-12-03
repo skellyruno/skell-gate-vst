@@ -1401,12 +1401,14 @@ struct Engine::Impl
         tensionCurve (k, tensionK, tensionInv, tensionLn);
     }
 
-    void prepare (int sampleRate, int block)
+    void prepare (int sampleRate, int block, float minimumTempo)
     {
         fs = sampleRate;
         maxBlock = std::max (block, 16);
-        // ring: three bars at 10 BPM plus margins (FL's size, independent of the block)
-        const auto d = (double) ((float) (fs * 240) / 10.0f);
+        // The standalone engine keeps its original 10 BPM capacity. The host
+        // may reserve less only when its tempo contract guarantees a higher minimum.
+        minimumTempo = std::isfinite(minimumTempo) ? std::clamp(minimumTempo, 10.0f, 20.0f) : 10.0f;
+        const auto d = (double) ((float) (fs * 240) / minimumTempo);
         const auto size = (std::int64_t) roundEven (d * 2.0 + d) + 16;
         L = (std::uint32_t) (size + 32 + 8192);
         if (ring.size() != (std::size_t) (L + 2 * guard) * 2)
@@ -1794,13 +1796,20 @@ struct Engine::Impl
                     // Partial validity near a reset/write boundary: mask only
                     // old samples and retain the original interpolation kernel.
                     std::array<float,2*(2*guard+1)> window{};
-                    for(int k=-guard;k<=guard;++k) {
-                        const auto pos=(idx+L+static_cast<std::uint32_t>(k+guard)-guard)%L;
-                        const auto distance=write>=pos ? write-pos : write+L-pos;
+                    // Walk the short window once. Computing the modulo and
+                    // ring age independently for each of 33 taps made the
+                    // validity edge substantially more expensive than a full window.
+                    auto pos=idx>=static_cast<std::uint32_t>(guard)
+                        ? idx-static_cast<std::uint32_t>(guard)
+                        : idx+L-static_cast<std::uint32_t>(guard);
+                    auto distance=write>=pos ? write-pos : write+L-pos;
+                    for(int tap=0;tap<=2*guard;++tap) {
                         if(distance>0 && distance<=dirty) {
                             const auto* src=frame(pos);
-                            const auto off=2*(k+guard); window[off]=src[0]; window[off+1]=src[1];
+                            const auto off=2*tap; window[off]=src[0]; window[off+1]=src[1];
                         }
+                        if (++pos==L) pos=0;
+                        distance=distance==0?L-1:distance-1;
                     }
                     kernel(R,window.data()+2*guard,fr,outL[i],outR[i]);
                 }
@@ -2101,7 +2110,9 @@ bool Engine::load (const State& state, int ppq)
 
 bool Engine::update (const State& state) noexcept { return impl->loaded && impl->update (state); }
 
-void Engine::prepare (int sampleRate, int maxBlock) { impl->prepare (sampleRate, maxBlock); }
+void Engine::prepare (int sampleRate, int maxBlock, float minimumTempo) { impl->prepare (sampleRate, maxBlock, minimumTempo); }
+
+std::size_t Engine::ringStorageBytes() const noexcept { return impl->ring.size()*sizeof(float); }
 
 void Engine::setTempo (float bpm)
 {

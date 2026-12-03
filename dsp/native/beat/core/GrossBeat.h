@@ -265,7 +265,9 @@ public:
     // buffer and the playing slots' positions are kept. Audio thread, no allocation: false when a slot has more points
     // than maxEditPoints (rebuild the engine instead).
     bool update (const State& state) noexcept;
-    void prepare (int sampleRate, int maxBlock);
+    // The optional 20 BPM contract is used only by a host that clamps tempo.
+    void prepare (int sampleRate, int maxBlock, float minimumTempo = 10.0f);
+    std::size_t ringStorageBytes() const noexcept;
     void setTempo (float bpm);
     void setParam (int index, int raw); // FL's ProcessParam
     void start (double ticks);          // FL's "playing" dispatcher (enable + re-sync at the position)

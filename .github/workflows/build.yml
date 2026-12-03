@@ -61,7 +61,7 @@ jobs:
         run: cmake --build build --config Release --target SkellGlitch_VST3 SkellGlitchUISmoke SkellGlitchNativeHost --parallel 3
       - name: Compile Windows DSP test executable
         shell: bash
-        run: cmake --build build --config Release --target skell_dsp_tests --parallel 2
+        run: cmake --build build --config Release --target skell_dsp_tests skell_beat_capacity_tests --parallel 2
       - name: Test DSP
         shell: bash
         run: ctest --test-dir build -C Release --output-on-failure --verbose

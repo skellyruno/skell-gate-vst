@@ -30,7 +30,7 @@ public:
         auto bank=lynx::grossbeat::factoryState(); bank.params[0]=1; bank.params[1]=15;
         beat=std::make_unique<lynx::grossbeat::Engine>();
         if(!beat->load(bank,96)) { filter.reset(); beat.reset(); return false; }
-        beat->prepare(rate,research::NativeStackPreview::capacity); beat->setTempo(120); beat->start(0);
+        beat->prepare(rate,research::NativeStackPreview::capacity,20.f); beat->setTempo(120); beat->start(0);
         stack.prepare(rate,0,0); stack.setFilterTarget(0,170,32); positioned=false; active=false; freePosition=0.; lastTempo=120.; validSamples=0;
         return true;
     }
