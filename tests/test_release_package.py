@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import struct
@@ -122,6 +123,31 @@ class WindowsVST3PackageTests(unittest.TestCase):
         self.metadata.write_text(value, encoding="utf-8")
         result = verify_bundle(self.bundle, self.cmake, "json5-test")
         self.assertEqual(result["product"], PRODUCT)
+
+    def test_stage_normalizes_metadata_before_hashing_without_mutating_binary(self):
+        baseline = json.loads(self.metadata.read_text(encoding="utf-8"))
+        baseline["Factory Info"]["Note"] = 'literal ,} and ,] with escaped "quote"'
+        payload = json.dumps(baseline)[:-1] + ",}"
+        self.metadata.write_text(payload, encoding="utf-8")
+        original_module = self.module.read_bytes()
+
+        verify_bundle(self.bundle, self.cmake, "verify-only")
+        self.assertEqual(self.metadata.read_text(encoding="utf-8"), payload)
+        manifest = verify_bundle(self.bundle, self.cmake, "stage", normalize_staged_metadata=True)
+        self.assertEqual(json.loads(self.metadata.read_bytes()), baseline)
+        self.assertEqual(self.module.read_bytes(), original_module)
+        self.assertEqual(manifest["moduleinfo_sha256"], hashlib.sha256(self.metadata.read_bytes()).hexdigest())
+        self.assertEqual(manifest["module_sha256"], hashlib.sha256(original_module).hexdigest())
+        self.assertEqual(verify_bundle(self.bundle, self.cmake, "stage", normalize_staged_metadata=True),
+                         manifest)
+
+    def test_failed_validation_does_not_rewrite_staged_metadata(self):
+        payload = self.metadata.read_text(encoding="utf-8")[:-1] + ",}"
+        self.metadata.write_text(payload, encoding="utf-8")
+        self.module.write_bytes(synthetic_pe(machine=0x14C))
+        with self.assertRaises(ValueError):
+            verify_bundle(self.bundle, self.cmake, "stage", normalize_staged_metadata=True)
+        self.assertEqual(self.metadata.read_text(encoding="utf-8"), payload)
 
     def test_rejects_malformed_json5_metadata(self):
         self.metadata.write_text('{"Name" "SkellGlitch"}', encoding="utf-8")

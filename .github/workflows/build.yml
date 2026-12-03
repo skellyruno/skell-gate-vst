@@ -102,7 +102,7 @@ jobs:
             $event = Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
             $sourceSha = [string]$event.pull_request.head.sha
           }
-          python scripts/verify_windows_vst3.py (Join-Path $package 'SkellGlitch.vst3') --source-sha $sourceSha --manifest-out $manifest
+          python scripts/verify_windows_vst3.py (Join-Path $package 'SkellGlitch.vst3') --source-sha $sourceSha --manifest-out $manifest --normalize-staged-metadata
           if ($LASTEXITCODE -ne 0) { throw "Windows VST3 package verification failed (exit $LASTEXITCODE)" }
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "### Verified Windows VST3 package"
           Get-Content -LiteralPath $manifest | Add-Content -Path $env:GITHUB_STEP_SUMMARY
@@ -150,4 +150,3 @@ jobs:
           path: |
             build/Testing/Temporary/LastTest.log
             build/ui-snapshots/**
-            release-package/**
