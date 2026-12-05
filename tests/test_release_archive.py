@@ -1,5 +1,6 @@
 import hashlib
 import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -8,7 +9,7 @@ from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from package_windows_vst3 import build_archive
+from package_windows_vst3 import build_archive, NATIVE_NOTICE_SOURCES
 
 
 class PreviewArchiveTests(unittest.TestCase):
@@ -23,6 +24,10 @@ class PreviewArchiveTests(unittest.TestCase):
         moduleinfo = bundle / "Contents" / "Resources" / "moduleinfo.json"
         moduleinfo.parent.mkdir(parents=True)
         moduleinfo.write_text('{"Name":"SkellGlitch"}\n', encoding="utf-8")
+        self.notice_dir = moduleinfo.parent / "NativeLicenses"
+        self.notice_dir.mkdir()
+        for name, relative in NATIVE_NOTICE_SOURCES.items():
+            shutil.copyfile(Path(__file__).resolve().parents[1] / relative, self.notice_dir / name)
         self.manifest = {
             "schema_version": 1,
             "product": "SkellGlitch",
@@ -65,14 +70,50 @@ class PreviewArchiveTests(unittest.TestCase):
             self.assertIn("WINDOWS-VST3-PRIVATE-PREVIEW.txt", names)
             self.assertIn("Install-SkellGlitchPreview.ps1", names)
             self.assertIn("SHA256SUMS.txt", names)
+            for name in NATIVE_NOTICE_SOURCES:
+                self.assertIn(f"SkellGlitch.vst3/Contents/Resources/NativeLicenses/{name}", names)
             sums = archive.read("SHA256SUMS.txt").decode("utf-8").splitlines()
             for line in sums:
                 expected, relative = line.split("  ", 1)
                 self.assertEqual(hashlib.sha256(archive.read(relative)).hexdigest(), expected)
 
+    def test_requires_every_native_notice_before_creating_archive(self):
+        for name in NATIVE_NOTICE_SOURCES:
+            with self.subTest(notice=name):
+                path = self.notice_dir / name
+                original = path.read_bytes()
+                path.unlink()
+                with self.assertRaisesRegex(ValueError, "Missing required native license/provenance"):
+                    build_archive(self.package, self.output)
+                self.assertFalse(self.output.exists())
+                self.assertFalse((self.package / "SHA256SUMS.txt").exists())
+                path.write_bytes(original)
+
+    def test_rejects_truncated_or_replaced_native_notice(self):
+        for name in NATIVE_NOTICE_SOURCES:
+            with self.subTest(notice=name):
+                path = self.notice_dir / name
+                original = path.read_bytes()
+                for damaged in (b"", original[:-1], b"unrelated notice"):
+                    path.write_bytes(damaged)
+                    with self.assertRaisesRegex(ValueError, "differs from the source checkpoint"):
+                        build_archive(self.package, self.output)
+                    self.assertFalse(self.output.exists())
+                    self.assertFalse((self.package / "SHA256SUMS.txt").exists())
+                path.write_bytes(original)
+        build_archive(self.package, self.output)
+        self.assertTrue(self.output.exists())
+
+    def test_accepts_only_checkout_newline_variation(self):
+        for name in NATIVE_NOTICE_SOURCES:
+            path = self.notice_dir / name
+            source_bytes = path.read_bytes().replace(b"\r\n", b"\n")
+            path.write_bytes(source_bytes.replace(b"\n", b"\r\n"))
+        build_archive(self.package, self.output)
+        self.assertTrue(self.output.exists())
+
     def test_archive_is_byte_deterministic_for_same_contents(self):
         first_hash, _ = build_archive(self.package, self.output)
-        import shutil
         second_package = self.root / "package-copy"
         shutil.copytree(self.package, second_package)
         (second_package / "SHA256SUMS.txt").unlink()

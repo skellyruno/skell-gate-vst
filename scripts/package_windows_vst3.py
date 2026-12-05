@@ -11,6 +11,13 @@ import zipfile
 from pathlib import Path
 from typing import Iterable
 
+# The native engine notices are part of the reviewed source checkpoint.
+# Validate their content, not just filenames, before distributing an archive.
+NATIVE_NOTICE_SOURCES = {
+    "LICENSE-AGPL-3.0.txt": "dsp/native/beat/LICENSE-AGPL-3.0.txt",
+    "PROVENANCE.md": "dsp/native/PROVENANCE.md",
+}
+
 REQUIRED_FILES = {
     "release-manifest.json",
     "WINDOWS-VST3-PRIVATE-PREVIEW.txt",
@@ -92,6 +99,17 @@ def _validate_package(package_dir: Path) -> tuple[dict, list[Path]]:
         _fail("VST3 moduleinfo.json SHA-256 does not match release manifest")
 
     all_files = _regular_files(package_dir)
+    notice_root = bundle / "Contents" / "Resources" / "NativeLicenses"
+    source_root = Path(__file__).resolve().parents[1]
+    for name, relative in NATIVE_NOTICE_SOURCES.items():
+        notice = notice_root / name
+        source = source_root / relative
+        if not notice.is_file() or not source.is_file():
+            _fail(f"Missing required native license/provenance file: {name}")
+        # Git checkout on Windows can convert LF to CRLF. Compare only
+        # after this specific newline normalization; all other bytes must match.
+        if notice.read_bytes().replace(b"\r\n", b"\n") != source.read_bytes().replace(b"\r\n", b"\n"):
+            _fail(f"Native license/provenance file differs from the source checkpoint: {name}")
     if any(path.suffix.lower() == ".exe" for path in all_files):
         _fail("Standalone executables are not allowed in a VST3-only preview package")
     if any(path.suffix.lower() == ".vst3" and path != module for path in all_files):
