@@ -156,7 +156,7 @@ jobs:
     needs: windows-vst3
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     permissions:
       contents: read
       actions: read
@@ -185,6 +185,7 @@ jobs:
           cmake -S Quick4Source/native/host -B build-external-host -DJUCE_PATH="$GITHUB_WORKSPACE/JUCE"
           cmake --build build-external-host --config Release --target Quick4ExternalHost --parallel 2
       - name: Test exact packaged VST3 at four rates and isolate legacy path
+        id: strict-paced
         shell: pwsh
         env:
           EXPECTED_SOURCE: ${{ github.event.pull_request.head.sha }}
@@ -205,3 +206,29 @@ jobs:
             realtime-qa/*/host-native.json
             realtime-qa/*/host.log
             realtime-qa/*/fixture.json
+      - name: Diagnose high-rate timing on normal and MMCSS audio threads
+        if: always() && steps.strict-paced.outcome == 'failure'
+        shell: pwsh
+        env:
+          EXPECTED_SOURCE: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python scripts/windows_mmcss_diagnostic.py prepare Quick4Source/native/host/Host.cpp
+          if ($LASTEXITCODE -ne 0) { throw "Pinned diagnostic host preparation failed" }
+          cmake --build build-external-host --config Release --target Quick4ExternalHost --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw "Diagnostic host build failed" }
+          $hostExe = Get-ChildItem build-external-host -Recurse -Filter Quick4ExternalHost.exe | Select-Object -First 1
+          if (-not $hostExe) { throw "Diagnostic host executable missing" }
+          python scripts/windows_mmcss_diagnostic.py run --host $hostExe.FullName --archive verified-preview/SkellGlitch-Windows-VST3-Preview-1.7.3.zip --out mmcss-qa --source $env:EXPECTED_SOURCE --run-id $env:GITHUB_RUN_ID --attempt $env:GITHUB_RUN_ATTEMPT
+          if ($LASTEXITCODE -ne 0) { throw "Diagnostic comparison retained timing or scheduling failures" }
+      - name: Retain scheduler diagnostic evidence separately
+        if: always() && steps.strict-paced.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: Skell-Glitch-Windows-Scheduling-Diagnostic
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            mmcss-qa/summary.json
+            mmcss-qa/*/host-native.json
+            mmcss-qa/*/host.log
+            mmcss-qa/*/fixture.json
