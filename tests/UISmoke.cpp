@@ -100,6 +100,32 @@ int main() {
         std::cout << "UI_SMOKE: " << width << "x" << height
                   << " valid, green samples=" << green << "\n";
     }
+    // Host close/reopen must retain the exact chassis material but not
+    // hidden controls or stale parameter attachments from a previous editor.
+    const auto locate = [](auto&& self, juce::Component& root, const juce::String& name) -> juce::Component* {
+        if (root.getName() == name) return &root;
+        for (int i = 0; i < root.getNumChildComponents(); ++i)
+            if (auto* match = self(self, *root.getChildComponent(i), name)) return match;
+        return nullptr;
+    };
+    if (locate(locate, *editor, "SETTINGS_ADVANCED")) return 125;
+    editor->setSize(960, 720);
+    auto* chassis = locate(locate, *editor, "GLITCH_STATIC_BACKPLATE");
+    if (!chassis) return 126;
+    const auto oldMaterial = chassis->createComponentSnapshot(chassis->getLocalBounds(), true);
+    editor.reset();
+    editor.reset(processor->createEditor());
+    if (!editor || locate(locate, *editor, "SETTINGS_ADVANCED")) return 127;
+    editor->setVisible(true);
+    editor->setSize(960, 720);
+    chassis = locate(locate, *editor, "GLITCH_STATIC_BACKPLATE");
+    if (!chassis) return 128;
+    const auto newMaterial = chassis->createComponentSnapshot(chassis->getLocalBounds(), true);
+    if (oldMaterial.getBounds() != newMaterial.getBounds()) return 129;
+    for (int y = 0; y < oldMaterial.getHeight(); ++y)
+        for (int x = 0; x < oldMaterial.getWidth(); ++x)
+            if (oldMaterial.getPixelAt(x, y) != newMaterial.getPixelAt(x, y)) return 130;
+    std::cout << "UI_REOPEN: identical material and deferred settings passed\n";
     const auto findParameter = [&](const juce::String& name) -> juce::AudioProcessorParameter* {
         for (auto* p : processor->getParameters())
             if (p->getName(128) == name) return p;
@@ -476,6 +502,7 @@ int main() {
         std::cerr << "UI_SETTINGS: settings icon is not interactive\n";
         return 61;
     }
+    if (findNamed(*editor,"SETTINGS_ADVANCED")) return 131;
     settingsButton->onClick();
     const auto settingsScene=editor->createComponentSnapshot(editor->getLocalBounds(),true);
     juce::FileOutputStream settingsOutput(directory.getChildFile(

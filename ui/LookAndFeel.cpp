@@ -88,6 +88,12 @@ void SkellLookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& b, bo
 // are material detail only; the pointer and value track remain vector UI.
 const juce::Image& SkellLookAndFeel::getMetalCap() {
     if (metalCap.isValid()) return metalCap;
+    // Immutable material, not parameter-dependent. Retain JUCE's cached
+    // software image between host editor close/reopen cycles, without
+    // keeping a heavyweight renderer or touching the processing thread.
+    constexpr juce::int64 key = 0x53474c4d4554414cLL;
+    metalCap = juce::ImageCache::getFromHashCode(key);
+    if (metalCap.isValid()) return metalCap;
     constexpr int resolution=288;
     metalCap=juce::Image(juce::Image::ARGB,resolution,resolution,true,juce::SoftwareImageType{});
     juce::Image::BitmapData pixels(metalCap,juce::Image::BitmapData::writeOnly);
@@ -115,6 +121,7 @@ const juce::Image& SkellLookAndFeel::getMetalCap() {
         const auto alpha=byte(std::clamp((1.f-r)*resolution*.5f,0.f,1.f)*255.f);
         pixels.setPixelColour(px,py,juce::Colour(byte(brightness*.89f),byte(brightness),byte(brightness*.93f),alpha));
     }
+    juce::ImageCache::addImageToCache(metalCap, key);
     return metalCap;
 }
 void SkellLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int w, int h,

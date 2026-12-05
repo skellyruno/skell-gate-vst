@@ -2,12 +2,57 @@
 #include "PluginProcessor.h"
 #include <array>
 #include <cmath>
+#include <cstring>
 
 namespace {
 class Backplate final : public juce::Component {
 public:
-    Backplate() { setInterceptsMouseClicks(false, false); setBufferedToImage(true); }
+    Backplate() { setName("GLITCH_STATIC_BACKPLATE"); setInterceptsMouseClicks(false, false); }
     void paint(juce::Graphics& g) override {
+        // Reuse the deterministic chassis raster across editor lifecycles.
+        // Keep the same physical pixel transform as JUCE's component cache.
+        // The shared cache is message-thread-only and is never accessed by DSP.
+        const auto scale = g.getInternalContext().getPhysicalPixelScaleFactor();
+        const auto bounds = getLocalBounds() * scale;
+        const auto skin = static_cast<int>(skell::theme::skin());
+        if (bounds.isEmpty() || !std::isfinite(scale) || scale <= 0.f) return;
+        if (!cached.isValid() || cachedScale != scale || cachedSkin != skin || cached.getBounds() != bounds) {
+            // Cache only standard sizes (including common HiDPI multiples).
+            // Continuous resizing keeps only the editor's current raster.
+            bool standard = false;
+            for (const float base : { .5f, .6675f, 1.f, 1.25f })
+                for (const float dpi : { 1.f, 1.25f, 1.5f, 2.f })
+                    standard |= std::abs(scale - base * dpi) < .001f;
+            std::uint32_t bits = 0;
+            static_assert(sizeof(bits) == sizeof(scale));
+            std::memcpy(&bits, &scale, sizeof(bits));
+            const auto key = juce::String("SkellGlitch.backplate.v1.") + juce::String(skin)
+                + "." + juce::String(bounds.getWidth()) + "." + juce::String(bounds.getHeight())
+                + "." + juce::String(static_cast<juce::int64>(bits));
+            const auto hash = key.hashCode64();
+            cached = standard && scale <= 2.f ? juce::ImageCache::getFromHashCode(hash) : juce::Image{};
+            if (!cached.isValid()) {
+                cached = juce::Image(juce::Image::ARGB, bounds.getWidth(), bounds.getHeight(), true,
+                                     juce::SoftwareImageType{});
+                {
+                    juce::Graphics raster(cached);
+                    raster.addTransform(juce::AffineTransform::scale(scale));
+                    paintMaterial(raster);
+                }
+                if (standard && scale <= 2.f) juce::ImageCache::addImageToCache(cached, hash);
+            }
+            cachedSkin = skin;
+            cachedScale = scale;
+        }
+        g.setColour(juce::Colours::black.withAlpha(getAlpha()));
+        g.drawImageTransformed(cached, juce::AffineTransform::scale(
+            float(getWidth()) / float(bounds.getWidth()), float(getHeight()) / float(bounds.getHeight())), false);
+    }
+private:
+    juce::Image cached;
+    int cachedSkin = -1;
+    float cachedScale = 0.f;
+    void paintMaterial(juce::Graphics& g) {
         using namespace skell::theme;
         const bool ivory = skell::theme::ivory();
         const bool black = skell::theme::matteBlack();
@@ -519,11 +564,19 @@ SkellGlitchAudioProcessorEditor::SkellGlitchAudioProcessorEditor(SkellGlitchAudi
     // Native parameter attachment writes first; mirror the new state on
     // the same UI click instead of waiting for the next status timer.
     top.power.onClick=[this] { timerCallback(); };
-    settings = std::make_unique<SettingsPanel>(p, [this](int size) { applyWindowSize(size); });
-    canvas.addAndMakeVisible(*settings);
-    settings->setBounds(600, 73, 332, 386);
-    settings->setVisible(false);
-    top.settings.onClick = [this] { settings->syncProjectOptions(); settings->setVisible(!settings->isVisible()); settings->toFront(false); };
+    // Settings is not visible on initial open. Avoid constructing its many
+    // controls and parameter attachments every time the host opens the editor.
+    // Construct on explicit first use, then keep it alive until editor close.
+    top.settings.onClick = [this] {
+        if (!settings) {
+            settings = std::make_unique<SettingsPanel>(processor, [this](int size) { applyWindowSize(size); });
+            canvas.addChildComponent(*settings);
+            settings->setBounds(600, 73, 332, 386);
+        }
+        settings->syncProjectOptions();
+        settings->setVisible(!settings->isVisible());
+        settings->toFront(false);
+    };
     // Same skull-click appearance workflow as SkellKey and the SkellCore quickstart.
     top.skull.onClick = [this] {
         // Only the three muted SkellCore skins: charcoal green, purple,
@@ -544,7 +597,7 @@ SkellGlitchAudioProcessorEditor::SkellGlitchAudioProcessorEditor(SkellGlitchAudi
         startStatus.setColour(juce::Label::textColourId,skell::theme::colour(skell::theme::bone));
         for (auto* dial : {&fadeIn, &fadeOut, &smooth, &mix}) dial->repaint();
         for (auto& value : knobValues) value.setColour(juce::Label::textColourId,skell::theme::colour(skell::theme::bone));
-        settings->repaint();
+        if (settings) settings->repaint();
     };
     tooltips = std::make_unique<juce::TooltipWindow>(this, 700);
     setResizable(true, true);
