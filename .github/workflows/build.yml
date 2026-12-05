@@ -150,3 +150,58 @@ jobs:
           path: |
             build/Testing/Temporary/LastTest.log
             build/ui-snapshots/**
+
+  windows-paced-host-qa:
+    name: Independent Windows VST3 sustained timing gate
+    needs: windows-vst3
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.x'
+      - uses: actions/download-artifact@v7
+        with:
+          name: Skell-Glitch-Windows-VST3-Preview
+          path: verified-preview
+      - uses: actions/checkout@v7
+        with:
+          repository: juce-framework/JUCE
+          ref: 8.0.12
+          path: JUCE
+      - uses: actions/checkout@v7
+        with:
+          repository: skellyruno/quick4
+          ref: 858dc6e781915a0b08837ff225bf9f8d78120f52
+          path: Quick4Source
+      - name: Build independent host using pinned JUCE
+        shell: bash
+        run: |
+          cmake -S Quick4Source/native/host -B build-external-host -DJUCE_PATH="$GITHUB_WORKSPACE/JUCE"
+          cmake --build build-external-host --config Release --target Quick4ExternalHost --parallel 2
+      - name: Test exact packaged VST3 at four rates and isolate legacy path
+        shell: pwsh
+        env:
+          EXPECTED_SOURCE: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $hostExe = Get-ChildItem build-external-host -Recurse -Filter Quick4ExternalHost.exe | Select-Object -First 1
+          if (-not $hostExe) { throw "Independent host executable missing" }
+          python scripts/run_windows_host_qa.py --host $hostExe.FullName --archive verified-preview/SkellGlitch-Windows-VST3-Preview-1.7.3.zip --out realtime-qa --source $env:EXPECTED_SOURCE --run-id $env:GITHUB_RUN_ID --attempt $env:GITHUB_RUN_ATTEMPT
+          if ($LASTEXITCODE -ne 0) { throw "Strict sustained timing/lifecycle gate failed" }
+      - name: Retain independent timing evidence including failures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Skell-Glitch-Windows-Paced-Host-QA
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            realtime-qa/summary.json
+            realtime-qa/*/host-native.json
+            realtime-qa/*/host.log
+            realtime-qa/*/fixture.json
