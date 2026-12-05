@@ -22,13 +22,14 @@ void SkellLookAndFeel::setSkin(skellcore::ui::StudioSkin chosen) {
     setColour(juce::ComboBox::arrowColourId, accent);
     setColour(juce::PopupMenu::backgroundColourId, bg);
     setColour(juce::PopupMenu::textColourId, fore);
-    setColour(juce::PopupMenu::highlightedBackgroundColourId, accent);
-    // All four selected skin accents need dark text for legibility.
-    setColour(juce::PopupMenu::highlightedTextColourId, juce::Colour(0xff131811));
+    // A restrained dark hover row is easier to scan than a full neon slab.
+    setColour(juce::PopupMenu::highlightedBackgroundColourId, bg.interpolatedWith(accent,.19f));
+    setColour(juce::PopupMenu::highlightedTextColourId, fore);
     setColour(juce::Slider::thumbColourId, accent);
     setColour(juce::Slider::rotarySliderFillColourId, accent);
     setColour(juce::Slider::textBoxTextColourId, fore);
-    setColour(juce::Slider::textBoxBackgroundColourId, bg);
+    setColour(juce::Slider::textBoxBackgroundColourId, bg.darker(.32f));
+    setColour(juce::Slider::textBoxOutlineColourId, line.withAlpha(.65f));
     setColour(juce::TextEditor::textColourId, fore);
     setColour(juce::TextEditor::backgroundColourId, bg);
     setColour(juce::TextEditor::highlightColourId, accent.withAlpha(.35f));
@@ -49,13 +50,79 @@ void SkellLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& b, 
     }
 }
 void SkellLookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& b, bool, bool) {
-    g.setColour(b.getToggleState() && !skell::theme::matteBlack()
+    if (b.getName()=="PRESET_UNDO" || b.getName()=="PRESET_REDO") {
+        juce::Graphics::ScopedSaveState saved(g);
+        const bool undo=b.getName()=="PRESET_UNDO";
+        const float cx=b.getWidth()*.5f, cy=b.getHeight()*.5f;
+        juce::Path arrow;
+        // Match the supplied 24 px reference: horizontal stem, open
+        // chevron arrowhead, rounded return curve. Mirror exactly for redo.
+        arrow.startNewSubPath(cx-5.8f,cy-3.6f);
+        arrow.lineTo(cx+1.7f,cy-3.6f);
+        arrow.cubicTo(cx+9.5f,cy-3.6f,cx+9.5f,cy+6.5f,cx+1.7f,cy+6.5f);
+        arrow.lineTo(cx-1.4f,cy+6.5f);
+        arrow.startNewSubPath(cx-1.8f,cy-8.f);
+        arrow.lineTo(cx-6.2f,cy-3.6f);
+        arrow.lineTo(cx-1.8f,cy+.8f);
+        g.setColour(skell::theme::colour(skell::theme::bone).withAlpha(b.isEnabled()?1.f:.33f));
+        // Compact glyph, matching the visual weight of adjacent navigation
+        // buttons. Retain the full-size hardware face and click target.
+        constexpr float glyphScale=.75f;
+        arrow.applyTransform(juce::AffineTransform::scale(
+            undo?glyphScale:-glyphScale,glyphScale,cx,cy));
+        g.strokePath(arrow,juce::PathStrokeType(1.5f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+        return;
+    }
+    const auto ink=b.getToggleState() && !skell::theme::matteBlack()
                    ? juce::Colour(0xff121910)
-                   : skell::theme::colour(skell::theme::bone));
+                   : skell::theme::colour(skell::theme::bone);
+    g.setColour(ink.withAlpha(b.isEnabled()?1.f:.40f));
     const float h = static_cast<float>(b.getHeight());
     g.setFont(skell::theme::display(h >= 40.f ? 15.3f : h >= 29.f ? 12.7f : 11.f));
     g.drawFittedText(b.getButtonText(), b.getLocalBounds().reduced(3,2),
                      juce::Justification::centred, 1, .75f);
+}
+// Procedural, deterministic dark anodised aluminium. Render one material
+// at 3x the design cap resolution and reuse it across all four controls.
+// The shallow convex normal, directional softbox and circular brushing
+// are material detail only; the pointer and value track remain vector UI.
+const juce::Image& SkellLookAndFeel::getMetalCap() {
+    if (metalCap.isValid()) return metalCap;
+    // Immutable material, not parameter-dependent. Retain JUCE's cached
+    // software image between host editor close/reopen cycles, without
+    // keeping a heavyweight renderer or touching the processing thread.
+    constexpr juce::int64 key = 0x53474c4d4554414cLL;
+    metalCap = juce::ImageCache::getFromHashCode(key);
+    if (metalCap.isValid()) return metalCap;
+    constexpr int resolution=288;
+    metalCap=juce::Image(juce::Image::ARGB,resolution,resolution,true,juce::SoftwareImageType{});
+    juce::Image::BitmapData pixels(metalCap,juce::Image::BitmapData::writeOnly);
+    for (int py=0;py<resolution;++py) for (int px=0;px<resolution;++px) {
+        const float x=2.f*(static_cast<float>(px)+.5f)/resolution-1.f;
+        const float y=2.f*(static_cast<float>(py)+.5f)/resolution-1.f;
+        const float r=std::hypot(x,y);
+        if (r>1.f) continue;
+        const float z=std::sqrt(std::max(0.f,1.f-.35f*r*r));
+        const float normalX=.591608f*x, normalY=.591608f*y;
+        const float nDotL=std::max(0.f,-.38f*normalX-.52f*normalY+.7655f*z);
+        // Broad reflection and a narrower, angled softbox streak.
+        const float u=.78f*x+.625f*y+.43f;
+        const float v=-.625f*x+.78f*y;
+        const float softbox=std::exp(-u*u*8.5f-v*v*.72f);
+        const float rim=std::exp(-std::pow((r-.975f)*32.f,2.f));
+        const float edgeLight=std::max(0.f,-.55f*x-.83f*y);
+        // Subtle concentric microgrooves and aperiodic machining variation.
+        const float theta=std::atan2(y,x);
+        const float brush=(std::sin(r*195.f+.45f*std::sin(theta*5.f))*1.95f
+                         +std::sin(r*83.f+std::sin(theta*3.f))*.92f);
+        const float brightness=22.f+31.f*nDotL+29.f*softbox
+                             +rim*(9.f+26.f*edgeLight)+brush;
+        const auto byte=[](float f) { return static_cast<juce::uint8>(std::clamp(juce::roundToInt(f),0,255)); };
+        const auto alpha=byte(std::clamp((1.f-r)*resolution*.5f,0.f,1.f)*255.f);
+        pixels.setPixelColour(px,py,juce::Colour(byte(brightness*.89f),byte(brightness),byte(brightness*.93f),alpha));
+    }
+    juce::ImageCache::addImageToCache(metalCap, key);
+    return metalCap;
 }
 void SkellLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int w, int h,
                                        float pos, float start, float end, juce::Slider& slider) {
@@ -71,8 +138,7 @@ void SkellLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int w, 
     const bool darkSkin = skell::theme::matteBlack();
     const auto bronze = darkSkin
         ? juce::Colour(0xff29372b) : skell::theme::colour(skell::theme::tile);
-    const auto ink = skell::theme::colour(skell::theme::bone);
-    const bool fade = slider.getName() == "FADE IN" || slider.getName() == "FADE OUT";
+    juce::ignoreUnused(slider);
     const auto ellipse = [&](float radius) {
         return juce::Rectangle<float>(c.x-radius,c.y-radius,2.f*radius,2.f*radius);
     };
@@ -131,7 +197,7 @@ void SkellLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int w, 
     g.setColour(darkSkin ? juce::Colour(0xff162319) : border.darker(.32f));
     g.fillEllipse(ellipse(outer-5.2f));
     g.setGradientFill(juce::ColourGradient(
-        darkSkin ? juce::Colour(0xff8c9c87) : bronze.brighter(.34f),
+        darkSkin ? juce::Colour(0xff66786a) : bronze.brighter(.34f),
         c.x-outer*.61f, c.y-outer*.71f,
         darkSkin ? juce::Colour(0xff111b14) : bronze.darker(.30f),
         c.x+outer*.69f, c.y+outer*.86f, false));
@@ -161,28 +227,18 @@ void SkellLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int w, 
     g.setColour(skell::theme::colour(skell::theme::dim).darker(.15f).withAlpha(.82f));
     g.strokePath(track,juce::PathStrokeType(3.5f,juce::PathStrokeType::curved,
                                            juce::PathStrokeType::rounded));
-    // The fade glow MUST track its automatable value. Previously the fade
-    // arc was deliberately fixed at 71.5% of the track, so it appeared
-    // broken even though the pointer dot moved. A short active green sweep
-    // now follows the dial at every position, including the Inst endpoint.
-    // Other knobs retain a fill-from-start value meter.
-    juce::Path illuminated;
-    if (fade) {
-        const float segment = (end-start)*.12f;
-        const float from = std::clamp(angle-segment*.5f,start,end-segment);
-        illuminated.addCentredArc(c.x,c.y,ringRadius,ringRadius,0.f,
-                                 from,from+segment,true);
-    } else {
-        illuminated = progress;
+    // One truthful fill-from-start meter for every dial. At zero only
+    // the position marker is lit; no decorative false progress.
+    if (fraction > 0.f) {
+        g.setColour(neon.darker(.46f).withAlpha(.65f));
+        g.strokePath(progress,juce::PathStrokeType(7.f,juce::PathStrokeType::curved,
+                                                 juce::PathStrokeType::rounded));
+        g.setColour(neon);
+        g.strokePath(progress,lightTrack);
+        g.setColour(neon.brighter(.3f).withAlpha(.63f));
+        g.strokePath(progress,juce::PathStrokeType(1.15f,juce::PathStrokeType::curved,
+                                                 juce::PathStrokeType::rounded));
     }
-    g.setColour(neon.darker(.46f).withAlpha(.65f));
-    g.strokePath(illuminated,juce::PathStrokeType(7.f,juce::PathStrokeType::curved,
-                                                 juce::PathStrokeType::rounded));
-    g.setColour(neon);
-    g.strokePath(illuminated,lightTrack);
-    g.setColour(neon.brighter(.3f).withAlpha(.63f));
-    g.strokePath(illuminated,juce::PathStrokeType(1.15f,juce::PathStrokeType::curved,
-                                                 juce::PathStrokeType::rounded));
 
     // The dial is a raised ceramic-metal cap with an engraved outer groove.
     const float cap = outer*.69f;
@@ -196,41 +252,18 @@ void SkellLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int w, 
     }
     g.setColour(border.darker(.37f));
     g.fillEllipse(ellipse(cap+1.f));
-    g.setColour(darkSkin ? juce::Colour(0xff91a18b) : bronze.brighter(.32f));
+    // A layered softbox reflection on dark anodised metal. Narrow
+    // highlights define the bevel; the broad face remains deep graphite.
+    g.setColour(darkSkin ? juce::Colour(0xff65756a) : bronze.brighter(.32f));
     g.fillEllipse(ellipse(cap));
-    g.setGradientFill(juce::ColourGradient(
-        darkSkin ? juce::Colour(0xffafc2aa) : bronze.brighter(.48f),
-        c.x-cap*.77f,c.y-cap*.86f,
-        darkSkin ? juce::Colour(0xff18261b) : bronze.darker(.14f),
-        c.x+cap*.74f,c.y+cap*.94f,false));
-    g.fillEllipse(ellipse(cap-.8f));
     if (darkSkin) {
-        // Concentric machining is subtle enough to preserve a clean value
-        // readout, but gives the steel cap real radial material complexity.
-        for (int groove=0;groove<17;++groove) {
-            const float r=cap-3.f-float(groove)*1.25f;
-            if (r <= 9.f) break;
-            g.setColour((groove%2 ? juce::Colours::black : juce::Colours::white)
-                         .withAlpha(groove%2 ? .058f : .047f));
-            g.drawEllipse(ellipse(r),.43f);
-        }
-        // Tiny upper-left specular sweep, not a broad gray fog over the dial.
-        g.setColour(juce::Colours::white.withAlpha(.23f));
-        juce::Path highlight;
-        highlight.addCentredArc(c.x,c.y,cap-1.7f,cap-1.7f,0.f,
-             juce::MathConstants<float>::pi*1.04f,
-             juce::MathConstants<float>::pi*1.75f,true);
-        g.strokePath(highlight,juce::PathStrokeType(1.7f));
-        g.setColour(juce::Colours::white.withAlpha(.065f));
-        g.fillEllipse(c.x-cap*.53f,c.y-cap*.72f,cap*.66f,cap*.20f);
-        // Brushed steel light-play is confined to the center cap. The few
-        // near-invisible strokes add texture without dulling the value arc.
-        g.setColour(juce::Colour(0xfff0f8e9).withAlpha(.045f));
-        for (int mark=0;mark<6;++mark) {
-            const float yy=c.y-cap*.37f+float(mark)*cap*.14f;
-            const float xx=c.x-cap*.47f+float(mark%3)*1.25f;
-            g.drawLine(xx,yy,xx+cap*.46f,yy+.25f,.42f);
-        }
+        g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+        g.drawImage(getMetalCap(),ellipse(cap-.8f));
+    } else {
+        g.setGradientFill(juce::ColourGradient(bronze.brighter(.48f),
+            c.x-cap*.77f,c.y-cap*.86f,bronze.darker(.14f),
+            c.x+cap*.74f,c.y+cap*.94f,false));
+        g.fillEllipse(ellipse(cap-.8f));
     }
     g.setColour(juce::Colours::white.withAlpha(skell::theme::ivory() ? .59f : .21f));
     g.drawEllipse(ellipse(cap-2.0f),1.12f);
@@ -274,7 +307,7 @@ void SkellLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int w, 
         g.setColour(juce::Colours::black.withAlpha(.27f));
         g.drawEllipse(tip.x-4.0f,tip.y-3.5f,8.0f,8.0f,.45f);
     }
-    // Value readouts live in the hover/drag badge, not on the metal cap.
+    // Persistent value readouts sit below the dial.
     // The rotating inlaid pointer and ring remain true to automation.
 
 }
@@ -303,9 +336,55 @@ void SkellLookAndFeel::drawComboBox(juce::Graphics& g, int w, int h, bool isDown
                          float(w-13),h*.62f);
     g.fillPath(triangle);
 }
+void SkellLookAndFeel::drawLabel(juce::Graphics& g, juce::Label& label) {
+    if (dynamic_cast<juce::Slider*>(label.getParentComponent())==nullptr || label.isBeingEdited()) {
+        juce::LookAndFeel_V4::drawLabel(g,label);
+        return;
+    }
+    // Keep text entry and accessibility native, but style the resting
+    // numeric readout as a recessed, softly rounded instrument window.
+    const auto r=label.getLocalBounds().toFloat().reduced(.8f);
+    g.setColour(skell::theme::colour(skell::theme::tile).darker(.52f));
+    g.fillRoundedRectangle(r,3.f);
+    g.setColour(skell::theme::colour(skell::theme::border).withAlpha(.82f));
+    g.drawRoundedRectangle(r,3.f,.8f);
+    g.setColour(skell::theme::colour(skell::theme::bone));
+    g.setFont(skell::theme::mono(12.5f));
+    g.drawFittedText(label.getText(),label.getLocalBounds().reduced(3,1),
+                     juce::Justification::centred,1);
+}
+void SkellLookAndFeel::drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h,
+                                     float pos, float lo, float hi,
+                                     juce::Slider::SliderStyle style, juce::Slider& slider) {
+    if (style!=juce::Slider::LinearHorizontal || w<20 || h<10) {
+        juce::LookAndFeel_V4::drawLinearSlider(g,x,y,w,h,pos,lo,hi,style,slider);
+        return;
+    }
+    const float left=float(x)+5.f, right=float(x+w)-5.f, cy=float(y)+float(h)*.5f;
+    const float value=std::clamp(pos,left,right);
+    const auto accent=skell::theme::colour(skell::theme::neon);
+    const auto edge=skell::theme::colour(skell::theme::border);
+    const auto body=skell::theme::colour(skell::theme::tile);
+    const juce::Rectangle<float> groove(left,cy-3.5f,right-left,7.f);
+    g.setColour(juce::Colours::black.withAlpha(.70f));
+    g.fillRoundedRectangle(groove,3.5f);
+    g.setColour(edge.withAlpha(.75f));
+    g.drawRoundedRectangle(groove,3.5f,.75f);
+    g.setColour(accent.withAlpha(.72f));
+    g.fillRoundedRectangle(left+1.f,cy-2.f,std::max(0.f,value-left-1.f),4.f,2.f);
+    const juce::Rectangle<float> handle(value-4.5f,cy-7.f,9.f,14.f);
+    g.setGradientFill(juce::ColourGradient(body.brighter(.55f),value,cy-7.f,
+                                           body.darker(.38f),value,cy+7.f,false));
+    g.fillRoundedRectangle(handle,2.3f);
+    g.setColour(edge.brighter(.25f));
+    g.drawRoundedRectangle(handle,2.3f,.85f);
+    g.setColour(accent);
+    g.drawLine(value,cy-3.5f,value,cy+3.5f,1.2f);
+}
 void SkellLookAndFeel::drawPopupMenuBackground(juce::Graphics& g, int w, int h) {
     g.fillAll(skell::theme::colour(skell::theme::tile));
     g.setColour(skell::theme::colour(skell::theme::border));
     g.drawRect(0,0,w,h);
 }
 juce::Font SkellLookAndFeel::getComboBoxFont(juce::ComboBox&) { return skell::theme::regular(13.f); }
+juce::Font SkellLookAndFeel::getPopupMenuFont() { return skell::theme::regular(14.f); }

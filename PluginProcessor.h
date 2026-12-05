@@ -5,6 +5,7 @@
 #include <vector>
 #include "dsp/TempoClock.h"
 #include "dsp/SliceCapture.h"
+#include "dsp/WaveformPreview.h"
 #include "dsp/Reverser.h"
 #include "dsp/GateSequencer.h"
 #include "dsp/GateShaper.h"
@@ -12,6 +13,7 @@
 #include "dsp/Crossfader.h"
 #include "dsp/TriggerRouter.h"
 #include "dsp/GlitchRandomizer.h"
+#include "dsp/native/NativeRack.h"
 
 class SkellGlitchAudioProcessor final : public juce::AudioProcessor, private juce::AsyncUpdater {
 public:
@@ -21,6 +23,7 @@ public:
     void releaseResources() override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     void processBlock(juce::AudioBuffer<double>&, juce::MidiBuffer&) override;
+    void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
     const juce::String getName() const override { return "Skell-Glitch"; }
@@ -41,6 +44,7 @@ public:
     juce::UndoManager undo;
     juce::AudioProcessorValueTreeState apvts;
     std::array<std::atomic<float>, 160> waveform{};
+    std::atomic<bool> editorAttached{false};
     std::atomic<float> displayPhase{0.f};
     std::atomic<int> displayStep{0}, displayReverse{0}, displayTransport{0}, displayLatency{0};
     std::atomic<uint64_t> flipCounter{0};
@@ -62,12 +66,15 @@ public:
 
 private:
     void handleAsyncUpdate() override;
-    void publishWaveform();
+    juce::ValueTree snapshotParameters();
+    bool validateAndCompleteState(juce::ValueTree&) const;
+    void restoreParameters(const juce::ValueTree&);
     float parameter(const char*) const;
     void setParameter(const char*, float);
     void setPattern(const std::array<int, 16>& pattern);
     skell::dsp::TempoClock clock;
     skell::dsp::SliceCapture capture;
+    skell::dsp::WaveformPreview waveformPreview;
     skell::dsp::Reverser reverser;
     skell::dsp::GateSequencer sequencer;
     std::array<skell::dsp::GateShaper, 2> shapers;
@@ -84,7 +91,11 @@ private:
     skell::dsp::GlitchRandomizer::Event chaosEvent = skell::dsp::GlitchRandomizer::Normal;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> mixSmoothed, bypassSmoothed;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> lowSmoothed, highSmoothed;
-    std::atomic<int> desiredLatency{0};
+    // Packed contract: legacy delay in high bits, native rack in low bit.
+    std::atomic<int> desiredContract{0}, appliedContract{0};
+    skell::dsp::NativeRack nativeRack;
+    bool forceBypass=false;
+    bool nativePrepared=false;
     double currentSampleRate = 48000.0;
     std::array<juce::ValueTree, 2> ab;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SkellGlitchAudioProcessor)

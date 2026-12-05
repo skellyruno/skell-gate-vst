@@ -28,6 +28,7 @@ public:
     void setTitleGlitchEnabled(bool enabled) {
         if (titleGlitchEnabled != enabled) {
             titleGlitchEnabled = enabled;
+            if (!enabled) jitterOffset=0;
             repaint();
         }
     }

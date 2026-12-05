@@ -1,5 +1,6 @@
 #include "dsp/TempoClock.h"
 #include "dsp/SliceCapture.h"
+#include "dsp/WaveformPreview.h"
 #include "dsp/Reverser.h"
 #include "dsp/GateSequencer.h"
 #include "dsp/GateShaper.h"
@@ -51,6 +52,47 @@ static void clockTest() {
         if (ref.empty()) ref = boundaries;
         else check(ref == boundaries, "block size changed bar boundaries");
     }
+}
+static void tripletPartitionTest() {
+    auto boundaries = [](int sr, int bpm, int division, int blockSize) {
+        TempoClock c; c.prepare(sr);
+        std::vector<int> result;
+        for (int offset = 0; offset < sr * 2; offset += blockSize) {
+            c.setHost(bpm, 4, 4, offset / (sr * 60.0 / bpm), true, true, division, 500);
+            for (int i = 0; i < std::min(blockSize, sr * 2 - offset); ++i)
+                if (c.tick(i).boundary) result.push_back(offset + i);
+        }
+        return result;
+    };
+    for (int sr : {44100, 48000, 96000, 192000})
+        for (int bpm : {60, 87, 120, 127, 180})
+            for (int division : {0, 1, 2, 3}) {
+                const auto reference = boundaries(sr, bpm, division, 1);
+                for (int block : {64, 127, 512, 4096})
+                    check(boundaries(sr, bpm, division, block) == reference,
+                          "host block partition moved a rhythmic boundary");
+            }
+}
+static void transportRangeTest() {
+    for (int sr : {44100, 48000, 96000, 192000})
+        for (int d = 0; d < 9; ++d) {
+            TempoClock c; c.prepare(sr); c.advance(12345);
+            for (double ppq : {std::numeric_limits<double>::max(),
+                              -std::numeric_limits<double>::max(),
+                               1.e20, -1.e20, 1.e9+1, -1.e9-1}) {
+                c.setHost(120, 1, 32, ppq, true, true, d, 500);
+                const auto pos = c.atSample(127);
+                check(std::isfinite(pos.beat) && std::isfinite(pos.phase) &&
+                      pos.phase >= 0 && pos.phase < 1, "invalid host PPQ escaped clock");
+                approx(pos.beat, (12345+127)/(sr/2.0), 1.e-12, "invalid PPQ did not use free clock");
+            }
+            for (double ppq : {-12.25, 0.0, 1.e9, -1.e9}) {
+                c.setHost(120, 1, 32, ppq, true, true, d, 500);
+                const auto pos = c.atSample(0);
+                check(pos.beat == ppq && pos.phase >= 0 && pos.phase < 1,
+                      "valid negative or extended host PPQ changed");
+            }
+        }
 }
 static void sliceTest() {
     SliceCapture b; b.prepare(2, 2048); b.onBoundary();
@@ -157,6 +199,37 @@ static void sliceTest() {
     for (double position : {2.0, 40.5, 100.0, 190.25, 297.0})
         approx(wrapping.readFinished(0, position), .625, 1e-6,
                "ring-buffer wrap changed Hermite read");
+    // Use varying samples (not a constant pattern) across several physical
+    // wraps and after logical clear/reprepare. The cursor must track the
+    // original absolute-index modulo exactly in mono and stereo.
+    for (int channels : {1, 2}) {
+        SliceCapture ring;
+        ring.prepare(channels, 3001); // non-power-of-two capacity
+        for (int pass = 0; pass < 3; ++pass) {
+            if (pass == 1) ring.clear();
+            if (pass == 2) ring.prepare(channels, 2048);
+            int64_t written = 0;
+            for (int slice = 0; slice < 70; ++slice) {
+                const int length = 257 + slice % 61;
+                const auto sample = [](int64_t at) {
+                    return static_cast<float>((at * 37 + 19) % 1024 - 512) / 1024.f;
+                };
+                for (int i = 0; i < length; ++i) {
+                    const float v = sample(written + i);
+                    ring.write(v, -v);
+                }
+                ring.onBoundary();
+                for (int i = 2; i < length - 2; ++i) {
+                    const float v = sample(written + i);
+                    check(ring.readFinished(0, i) == v, "physical ring cursor changed left sample");
+                    check(ring.readFinished(1, i) == (channels == 1 ? v : -v),
+                          "physical ring cursor changed channel sample");
+                }
+                written += length;
+                check(ring.totalWritten() == written, "absolute capture history changed");
+            }
+        }
+    }
 }
 static void gateTest() {
     GateSequencer g;
@@ -402,8 +475,48 @@ static void offlineReproTest() {
     }
 }
 
+static void waveformPreviewTest() {
+    SliceCapture capture; capture.prepare(2, 2048);
+    WaveformPreview preview;
+    std::array<std::atomic<float>, WaveformPreview::bins> result{};
+    capture.onBoundary();
+    for (int i=0; i<1000; ++i) capture.write(std::sin(i*.03f), 0.f);
+    capture.onBoundary();
+    std::array<float, WaveformPreview::bins> reference{};
+    for (size_t b=0; b<reference.size(); ++b) for (int k=0; k<8; ++k) {
+        const double idx=3.0+(capture.length()-6.0)*(static_cast<double>(b)+k/8.0)/reference.size();
+        reference[b]=std::max(reference[b],std::abs(capture.readFinished(0,idx)));
+    }
+    for (int block=0; block<4; ++block) {
+        preview.process(capture,true,result);
+        if (block<3) for (auto& v:result) check(v.load()==0.f,"partial preview published");
+        // New boundaries arriving every block must not starve the pending snapshot.
+        for (int i=0; i<64; ++i) capture.write(.2f,0.f);
+        capture.onBoundary(); preview.boundary();
+    }
+    for (size_t i=0; i<reference.size(); ++i) check(result[i].load()==reference[i],"preview differs from original snapshot");
+    preview.process(capture,true,result);
+    capture.clear(); preview.invalidate(); preview.process(capture,true,result);
+    for (auto& v:result) check(v.load()==0.f,"seek retained obsolete preview");
+    preview.process(capture,false,result);
+    for (int i=0; i<500; ++i) capture.write(.75f,0.f);
+    capture.onBoundary();
+    for (int i=0; i<4; ++i) preview.process(capture,true,result);
+    for (auto& v:result) approx(v.load(),.75f,1e-6,"editor reopen did not refresh current completed slice");
+    preview.boundary(); preview.process(capture,true,result);
+    for (int i=0; i<12000; ++i) capture.write(.1f,0.f);
+    capture.onBoundary();
+    for (int i=0; i<500; ++i) capture.write(.1f,0.f);
+    capture.onBoundary(); preview.boundary();
+    preview.process(capture,true,result); // overwritten job must not publish its partial data
+    for (auto& v:result) approx(v.load(),.75f,1e-6,"overwritten preview published incomplete data");
+    for (int i=0; i<3; ++i) preview.process(capture,true,result);
+    for (auto& v:result) approx(v.load(),.1f,1e-6,"overwritten preview did not restart with current slice");
+    std::cout << "PREVIEW: exact bins, 40-bin block budget, rapid boundaries, seek, reopen and overwrite passed\n";
+}
+
 int main() {
-    try { clockTest(); sliceTest(); gateTest(); bandTest(); deterministicTest(); offlineReproTest(); filterRobustnessTest(); stressTest(); }
+    try { waveformPreviewTest(); clockTest(); tripletPartitionTest(); transportRangeTest(); sliceTest(); gateTest(); bandTest(); deterministicTest(); offlineReproTest(); filterRobustnessTest(); stressTest(); }
     catch (const std::exception& ex) { std::cerr << "FAIL: " << ex.what() << '\n'; return EXIT_FAILURE; }
     std::cout << "PASS: TempoClock / SliceCapture / Reverser / GateSequencer / GateShaper / BandSplitter / Crossfader / TriggerRouter / seeded randomness\n";
     return EXIT_SUCCESS;
