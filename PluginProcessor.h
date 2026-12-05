@@ -5,6 +5,7 @@
 #include <vector>
 #include "dsp/TempoClock.h"
 #include "dsp/SliceCapture.h"
+#include "dsp/WaveformPreview.h"
 #include "dsp/Reverser.h"
 #include "dsp/GateSequencer.h"
 #include "dsp/GateShaper.h"
@@ -65,7 +66,6 @@ public:
 
 private:
     void handleAsyncUpdate() override;
-    void publishWaveform();
     juce::ValueTree snapshotParameters();
     bool validateAndCompleteState(juce::ValueTree&) const;
     void restoreParameters(const juce::ValueTree&);
@@ -74,6 +74,7 @@ private:
     void setPattern(const std::array<int, 16>& pattern);
     skell::dsp::TempoClock clock;
     skell::dsp::SliceCapture capture;
+    skell::dsp::WaveformPreview waveformPreview;
     skell::dsp::Reverser reverser;
     skell::dsp::GateSequencer sequencer;
     std::array<skell::dsp::GateShaper, 2> shapers;

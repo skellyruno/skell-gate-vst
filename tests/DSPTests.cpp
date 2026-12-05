@@ -1,5 +1,6 @@
 #include "dsp/TempoClock.h"
 #include "dsp/SliceCapture.h"
+#include "dsp/WaveformPreview.h"
 #include "dsp/Reverser.h"
 #include "dsp/GateSequencer.h"
 #include "dsp/GateShaper.h"
@@ -474,8 +475,48 @@ static void offlineReproTest() {
     }
 }
 
+static void waveformPreviewTest() {
+    SliceCapture capture; capture.prepare(2, 2048);
+    WaveformPreview preview;
+    std::array<std::atomic<float>, WaveformPreview::bins> result{};
+    capture.onBoundary();
+    for (int i=0; i<1000; ++i) capture.write(std::sin(i*.03f), 0.f);
+    capture.onBoundary();
+    std::array<float, WaveformPreview::bins> reference{};
+    for (size_t b=0; b<reference.size(); ++b) for (int k=0; k<8; ++k) {
+        const double idx=3.0+(capture.length()-6.0)*(static_cast<double>(b)+k/8.0)/reference.size();
+        reference[b]=std::max(reference[b],std::abs(capture.readFinished(0,idx)));
+    }
+    for (int block=0; block<4; ++block) {
+        preview.process(capture,true,result);
+        if (block<3) for (auto& v:result) check(v.load()==0.f,"partial preview published");
+        // New boundaries arriving every block must not starve the pending snapshot.
+        for (int i=0; i<64; ++i) capture.write(.2f,0.f);
+        capture.onBoundary(); preview.boundary();
+    }
+    for (size_t i=0; i<reference.size(); ++i) check(result[i].load()==reference[i],"preview differs from original snapshot");
+    preview.process(capture,true,result);
+    capture.clear(); preview.invalidate(); preview.process(capture,true,result);
+    for (auto& v:result) check(v.load()==0.f,"seek retained obsolete preview");
+    preview.process(capture,false,result);
+    for (int i=0; i<500; ++i) capture.write(.75f,0.f);
+    capture.onBoundary();
+    for (int i=0; i<4; ++i) preview.process(capture,true,result);
+    for (auto& v:result) approx(v.load(),.75f,1e-6,"editor reopen did not refresh current completed slice");
+    preview.boundary(); preview.process(capture,true,result);
+    for (int i=0; i<12000; ++i) capture.write(.1f,0.f);
+    capture.onBoundary();
+    for (int i=0; i<500; ++i) capture.write(.1f,0.f);
+    capture.onBoundary(); preview.boundary();
+    preview.process(capture,true,result); // overwritten job must not publish its partial data
+    for (auto& v:result) approx(v.load(),.75f,1e-6,"overwritten preview published incomplete data");
+    for (int i=0; i<3; ++i) preview.process(capture,true,result);
+    for (auto& v:result) approx(v.load(),.1f,1e-6,"overwritten preview did not restart with current slice");
+    std::cout << "PREVIEW: exact bins, 40-bin block budget, rapid boundaries, seek, reopen and overwrite passed\n";
+}
+
 int main() {
-    try { clockTest(); tripletPartitionTest(); transportRangeTest(); sliceTest(); gateTest(); bandTest(); deterministicTest(); offlineReproTest(); filterRobustnessTest(); stressTest(); }
+    try { waveformPreviewTest(); clockTest(); tripletPartitionTest(); transportRangeTest(); sliceTest(); gateTest(); bandTest(); deterministicTest(); offlineReproTest(); filterRobustnessTest(); stressTest(); }
     catch (const std::exception& ex) { std::cerr << "FAIL: " << ex.what() << '\n'; return EXIT_FAILURE; }
     std::cout << "PASS: TempoClock / SliceCapture / Reverser / GateSequencer / GateShaper / BandSplitter / Crossfader / TriggerRouter / seeded randomness\n";
     return EXIT_SUCCESS;

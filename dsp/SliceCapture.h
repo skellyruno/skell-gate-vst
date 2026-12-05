@@ -44,6 +44,12 @@ public:
         ++writeIndex;
     }
     int length() const { return finishedLength; }
+    int64_t finishedStartPosition() const noexcept { return finishedStart; }
+    bool previewAvailable(int64_t start, int length) const noexcept {
+        // The oldest interpolation neighbour must still be in the ring.
+        return capacity > 0 && length >= 5 && start >= 0 &&
+               start >= writeIndex - capacity + 3 && start + length <= writeIndex;
+    }
     float read(int channel, double position) const {
         if (!std::isfinite(position) || capacity == 0 || position < static_cast<double>(writeIndex - capacity + 3)
             || position > static_cast<double>(writeIndex - 3)) return 0.0f;

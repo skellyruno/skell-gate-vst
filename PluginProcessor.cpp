@@ -113,6 +113,7 @@ void SkellGlitchAudioProcessor::prepareToPlay(double sr, int) {
     clock.prepare(currentSampleRate);
     const int maximum = static_cast<int>(std::ceil(currentSampleRate * maxHoldSeconds));
     capture.prepare(getMainBusNumInputChannels(), maximum);
+    waveformPreview.reset();
     // The captured slice was discarded. Do not leave its old signal or
     // playing indicator on an open editor after a host reconfiguration.
     for (auto& bin : waveform) bin.store(0.f,std::memory_order_relaxed);
@@ -174,22 +175,6 @@ void SkellGlitchAudioProcessor::handleAsyncUpdate() {
     appliedContract.store(contract,std::memory_order_release);
     displayLatency.store(total);
 }
-void SkellGlitchAudioProcessor::publishWaveform() {
-    const int count = capture.length();
-    if (count <= 0) {
-        for (auto& bin : waveform) bin.store(0.f, std::memory_order_relaxed);
-        return;
-    }
-    for (size_t bin = 0; bin < waveform.size(); ++bin) {
-        float peak = 0.f;
-        for (int k = 0; k < 8; ++k) {
-            const double idx = 3.0 + (count - 6.0) * (static_cast<double>(bin) + k / 8.0) / waveform.size();
-            peak = std::max(peak, std::abs(capture.readFinished(0, idx)));
-        }
-        waveform[bin].store(peak, std::memory_order_relaxed);
-    }
-}
-
 void SkellGlitchAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {
     juce::ScopedNoDenormals noDenormals;
     const int samples = buffer.getNumSamples();
@@ -301,9 +286,9 @@ void SkellGlitchAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
             const bool timelineJump = lastSlice != INT64_MIN && position.sliceIndex != lastSlice + 1;
             heldWet = timelineJump ? std::array<float, 2>{0.f, 0.f} : lastWet;
             if (!freeze) capture.onBoundary();
-            if (timelineJump && !freeze) capture.clear();
+            if (timelineJump && !freeze) { capture.clear(); waveformPreview.invalidate(); }
             lastSlice = position.sliceIndex;
-            if(editorAttached.load(std::memory_order_relaxed)) publishWaveform();
+            if (!freeze) waveformPreview.boundary();
             if (mode != 1) flipCounter.fetch_add(1, std::memory_order_relaxed);
             const auto bar = static_cast<int64_t>(std::floor(position.beat / std::max(1.0, clock.getBarLength())));
             chaosEvent = randomizer.choose(position.sliceIndex, seed, chaos, seedLock, bar);
@@ -400,6 +385,7 @@ void SkellGlitchAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
         triggers.tick();
         ++sampleCounter;
     }
+    waveformPreview.process(capture, editorAttached.load(std::memory_order_relaxed), waveform);
     // The UI consumes block-rate telemetry; publish once per callback.
     displayStep.store(visualStep,std::memory_order_relaxed);
     displayPhase.store(visualPhase,std::memory_order_relaxed);
