@@ -1,4 +1,5 @@
 #include "dsp/native/NativeRack.h"
+#include "dsp/native/filter/core/SilenceCountdown.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -133,10 +134,41 @@ bool wetTransitions(int rate) {
     return peak > .00001f && peak < 8.f;
 }
 }
+// A multi-hour idle run without actually rendering billions of audio samples.
+// Compare the old, defined part of the countdown against the new one, including
+// non-divisible last blocks, then prove idle stays idle past the old overflow.
+static bool silenceCountdownRegression() {
+    using skelly::philter::detail::advanceSilenceCountdown;
+    for (const int rate : {44100, 48000, 96000, 192000}) {
+        const int reset = rate / 5;
+        int remaining = 0;
+        std::int64_t reference = 0;
+        for (int i = 0; i < 10000; ++i) {
+            const int n = blockSizes[static_cast<std::size_t>(i % blockSizes.size())];
+            const bool silent = i % 2000 != 0;
+            reference = silent ? reference - n : reset;
+            if (advanceSilenceCountdown(remaining, reset, n, silent) != (-n < reference) ||
+                remaining != std::max<std::int64_t>(0, reference)) return false;
+        }
+        remaining = 0;
+        // Every supported rate crosses INT_MIN in a sufficiently long session.
+        constexpr int n = 512;
+        const std::int64_t frames = static_cast<std::int64_t>(rate) * 60 * 60 * 16;
+        for (std::int64_t done = 0; done < frames; done += n)
+            if (advanceSilenceCountdown(remaining, reset, n, true) || remaining != 0) return false;
+        if (!advanceSilenceCountdown(remaining, reset, n, false) || remaining != reset) return false;
+        if (!advanceSilenceCountdown(remaining, reset, reset + 1, true) || remaining != 0) return false;
+        if (advanceSilenceCountdown(remaining, reset, 1, true)) return false;
+    }
+    std::puts("silence countdown: four rates, 16-hour idle, exact final block and wake-up passed");
+    return true;
+}
+
 int main() {
 #if defined(__SSE__)
     _mm_setcsr(_mm_getcsr() | 0x8040u);
 #endif
+    if (!silenceCountdownRegression()) return 3;
     int cases = 0;
     for (int rate : {44100, 48000, 96000, 192000}) {
         if (!dryTransitions(rate) || !wetTransitions(rate)) return 1;

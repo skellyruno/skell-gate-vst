@@ -1,4 +1,5 @@
 #include "core/LovePhilter.h"
+#include "core/SilenceCountdown.h"
 
 
 //
@@ -1828,14 +1829,14 @@ struct Engine::Impl
         bool silent = true;
         for (int i = 0; i < 2 * n && silent; ++i)
             silent = ((u32) bitsOf (x[i]) << 1) <= ((u32) bitsOf (9.999999974752427e-07f) << 1);
-        if (! silent)
-            silence = silenceInit;
-        else
-            silence -= n;
+        // The old signed countdown ran below INT_MIN during prolonged silence.
+        // Remember whether the countdown was positive BEFORE consuming this
+        // block, preserving the final active block, then saturate at zero.
+        const bool upsampleActive = detail::advanceSilenceCountdown(silence, silenceInit, n, silent);
         const float* in = x;
         if (order > 0)
         {
-            if (-n < silence)
+            if (upsampleActive)
             {
                 const float* src = x;
                 int m = n;
@@ -1998,7 +1999,15 @@ void Engine::setParam (int k, int raw) noexcept
     if (i < own)
     {
         s.u[(std::size_t) u].p[(std::size_t) i] = raw;
-        d->unitParams (u);
+        // Cutoff/resonance affect only their base values. Keep the exact
+        // conversion from unitParams without recomputing unrelated gain,
+        // waveshaper and routing state on every automation quantum.
+        if (i == 1)
+            d->u[(std::size_t) u].c0 = (float) raw * 0.00390625f;
+        else if (i == 2)
+            d->u[(std::size_t) u].r0 = (float) raw * 0.00390625f;
+        else
+            d->unitParams (u);
         return;
     }
     const int a = (i - own) / 4, f = (i - own) % 4; // articulator LFO knob: speed, tension, skew, pulse width

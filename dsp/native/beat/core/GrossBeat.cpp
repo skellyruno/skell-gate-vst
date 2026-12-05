@@ -1672,17 +1672,30 @@ struct Engine::Impl
 
     void writeRing (const float* l, const float* r, int n) noexcept
     {
-        for (int i = 0; i < n; ++i)
+        // Split only at the physical ring boundary. This leaves a contiguous
+        // interleave loop for the compiler and updates guards only when their
+        // source frames actually changed (also correct for multi-wrap writes).
+        bool firstGuardChanged = false, lastGuardChanged = false;
+        for (int offset = 0; offset < n;)
         {
-            auto* f = frame (write);
-            f[0] = l[i], f[1] = r[i];
-            if (++write >= L)
-                write = 0;
+            const auto count = std::min (static_cast<std::uint32_t> (n - offset), L - write);
+            auto* dst = frame (write);
+            firstGuardChanged |= write < static_cast<std::uint32_t> (guard);
+            lastGuardChanged |= write + count > L - static_cast<std::uint32_t> (guard);
+            for (std::uint32_t i = 0; i < count; ++i)
+            {
+                dst[2 * i] = l[offset + i];
+                dst[2 * i + 1] = r[offset + i];
+            }
+            write += count;
+            if (write == L) write = 0;
+            offset += static_cast<int> (count);
         }
-        dirty = std::min (L, dirty + (std::uint32_t) n);
-        // guard frames: the first frames repeated after the end, the last ones before the start
-        std::memcpy (frame (L), frame (0), sizeof (float) * 2 * guard);
-        std::memcpy (ring.data(), frame (L - guard), sizeof (float) * 2 * guard);
+        dirty += std::min (L - dirty, static_cast<std::uint32_t> (n));
+        if (firstGuardChanged)
+            std::memcpy (frame (L), frame (0), sizeof (float) * 2 * guard);
+        if (lastGuardChanged)
+            std::memcpy (ring.data(), frame (L - guard), sizeof (float) * 2 * guard);
     }
 
     // windowed-sinc read of one frame at ring index `idx` + `fr` (0 ≤ fr < 1) with the reader's taps and cutoff
